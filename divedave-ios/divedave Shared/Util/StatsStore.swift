@@ -10,6 +10,7 @@ enum StatsStore {
         static let totalDives      = "stats.totalDives"
         static let totalFlips      = "stats.totalFlips"
         static let hasSeenTutorial = "stats.hasSeenTutorial"
+        static let playerName      = "stats.playerName"
 
         static let legacyHighScore = "highScore"
     }
@@ -80,5 +81,10 @@ enum StatsStore {
     static var hasSeenTutorial: Bool {
         get { bool(forKey: Key.hasSeenTutorial, default: false) }
         set { set(newValue, forKey: Key.hasSeenTutorial) }
+    }
+
+    static var playerName: String {
+        get { UserDefaults.standard.string(forKey: Key.playerName) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: Key.playerName) }
     }
 }

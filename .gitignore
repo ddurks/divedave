@@ -89,3 +89,6 @@ tools/.build/
 .idea/
 .vscode/
 
+
+# Built by divedave-leaderboard/deploy.sh
+divedave-leaderboard/function.zip

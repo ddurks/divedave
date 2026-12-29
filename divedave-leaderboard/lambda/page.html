@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dive Dave — Leaderboard</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  @font-face {
+    font-family: "DrawvidHand";
+    src: url("/font.woff2") format("woff2"), url("/font.ttf") format("truetype");
+  }
+  body {
+    margin: 0;
+    padding: 24px 16px 48px;
+    background: #bed5ff;
+    color: #008000;
+    font-family: "DrawvidHand", "Comic Sans MS", cursive, sans-serif;
+    text-align: center;
+  }
+  #sky {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    z-index: 0;
+    pointer-events: none;
+  }
+  .cloud, .bird {
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+  .cloud {
+    width: 256px;
+    height: 256px;
+    background: url("/clouds.png");
+  }
+  .bird {
+    width: 128px;
+    height: 128px;
+    background: url("/bird.png");
+    animation: fly 0.9167s step-end infinite;
+  }
+  /* The game's "fly" cycle: frames 0,0,0,0,1,2,3,4,3,2,1 at 12 fps. */
+  @keyframes fly {
+    0%       { background-position: 0 0; }
+    36.3636% { background-position: -128px 0; }
+    45.4545% { background-position: -256px 0; }
+    54.5455% { background-position: -384px 0; }
+    63.6364% { background-position: -512px 0; }
+    72.7273% { background-position: -384px 0; }
+    81.8182% { background-position: -256px 0; }
+    90.9091% { background-position: -128px 0; }
+    100%     { background-position: 0 0; }
+  }
+  header, #tabs, main {
+    position: relative;
+    z-index: 1;
+  }
+  .logo {
+    width: min(60vw, 340px);
+    height: auto;
+  }
+  .subtitle {
+    margin: 0 0 28px;
+    font-size: 36px;
+  }
+  #tabs {
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    margin-bottom: 26px;
+  }
+  /* Uneven corner radii + a slight tilt fake the hand-drawn wobble. */
+  .tab {
+    font-family: inherit;
+    font-size: 30px;
+    color: #008000;
+    background: #fff;
+    border: 3px solid #000;
+    border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px;
+    padding: 10px 34px 8px;
+    cursor: pointer;
+    transform: rotate(-1.5deg);
+    opacity: 0.6;
+  }
+  .tab:last-child {
+    border-radius: 15px 225px 15px 255px / 255px 15px 225px 15px;
+    transform: rotate(1.2deg);
+  }
+  .tab.active {
+    opacity: 1;
+    box-shadow: 4px 4px 0 #000;
+  }
+  main {
+    max-width: 420px;
+    margin: 0 auto;
+  }
+  ol {
+    margin: 0;
+    padding: 0 0 0 36px;
+    text-align: left;
+    font-size: 26px;
+  }
+  ol.hidden {
+    display: none;
+  }
+  li {
+    padding: 3px 0;
+  }
+  li span {
+    white-space: nowrap;
+  }
+  li b {
+    float: right;
+    font-weight: normal;
+    color: #ff0000;
+  }
+  .empty {
+    list-style: none;
+    opacity: 0.6;
+  }
+</style>
+</head>
+<body>
+<div id="sky"></div>
+<header>
+  <img class="logo" src="/cover.png" alt="DIVE DAVE">
+  <p class="subtitle">leaderboard</p>
+</header>
+<div id="tabs">
+  <button class="tab active" data-platform="web">web</button>
+  <button class="tab" data-platform="ios">ios</button>
+</div>
+<main>
+  <ol id="web"><li class="empty">loading...</li></ol>
+  <ol id="ios" class="hidden"><li class="empty">loading...</li></ol>
+</main>
+<script>
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((other) => other.classList.remove("active"));
+      tab.classList.add("active");
+      document.querySelectorAll("main ol").forEach((list) => {
+        list.classList.toggle("hidden", list.id !== tab.dataset.platform);
+      });
+    });
+  });
+
+  function render(listId, entries) {
+    const list = document.getElementById(listId);
+    list.innerHTML = "";
+    if (!entries.length) {
+      const li = document.createElement("li");
+      li.className = "empty";
+      li.textContent = "no scores yet";
+      list.appendChild(li);
+      return;
+    }
+    for (const entry of entries) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = entry.name;
+      const score = document.createElement("b");
+      score.textContent = entry.score;
+      li.append(name, score);
+      list.appendChild(li);
+    }
+  }
+
+  fetch("/top")
+    .then((response) => response.json())
+    .then((top) => {
+      render("web", top.web || []);
+      render("ios", top.ios || []);
+    })
+    .catch(() => {
+      render("web", []);
+      render("ios", []);
+    });
+
+  // Port of the game's Atmosphere clouds/birds layers (Atmosphere.js): same
+  // counts per 1000px segment, speeds, scales, drift directions, flap cycle,
+  // and off-screen recycling. No parallax — the page has no camera.
+  const sky = document.getElementById("sky");
+  const SEGMENT = 1000;
+  const CLOUD = { size: 256, frames: 8, pad: 256, count: [5, 12], speed: [35, 85], scale: [0.75, 1.5], dir: 1 };
+  const BIRD = { size: 128, pad: 128, count: [0, 3], speed: [50, 200], scale: [1, 1], dir: -1 };
+  const entities = [];
+
+  function randomInt(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  function spawn(config, className, y) {
+    const el = document.createElement("div");
+    el.className = className;
+    const scale = config.scale[0] === config.scale[1]
+      ? config.scale[0]
+      : randomInt(config.scale[0] * 100, config.scale[1] * 100) / 100;
+    const entity = {
+      el,
+      config,
+      scale,
+      half: (config.size * scale) / 2,
+      x: randomInt(-config.pad, window.innerWidth + config.pad),
+      y,
+      vx: config.dir * randomInt(config.speed[0], config.speed[1]),
+    };
+    if (config.frames) {
+      el.style.backgroundPosition = -randomInt(0, config.frames - 1) * config.size + "px 0";
+    } else {
+      el.style.animationDelay = randomInt(0, 750) + "ms";
+    }
+    sky.appendChild(el);
+    entities.push(entity);
+  }
+
+  const segments = Math.ceil(window.innerHeight / SEGMENT);
+  for (let seg = 0; seg < segments; seg++) {
+    const yMin = seg * SEGMENT;
+    const yMax = Math.min(window.innerHeight, (seg + 1) * SEGMENT);
+    for (let i = randomInt(CLOUD.count[0], CLOUD.count[1]); i > 0; i--) {
+      spawn(CLOUD, "cloud", randomInt(yMin, yMax));
+    }
+    for (let i = randomInt(BIRD.count[0], BIRD.count[1]); i > 0; i--) {
+      spawn(BIRD, "bird", randomInt(yMin, yMax));
+    }
+  }
+
+  let lastTime = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.1, (now - lastTime) / 1000);
+    lastTime = now;
+    const width = window.innerWidth;
+    for (const entity of entities) {
+      entity.x += entity.vx * dt;
+      const offRight = entity.config.dir === 1 && entity.x - entity.half >= width;
+      const offLeft = entity.config.dir === -1 && entity.x + entity.half < 0;
+      if (offRight || offLeft) {
+        entity.x = offRight ? -entity.half * 4 : width + entity.half * 4;
+        entity.y = randomInt(0, window.innerHeight);
+        entity.vx = entity.config.dir * randomInt(entity.config.speed[0], entity.config.speed[1]);
+        if (entity.config.frames) {
+          entity.el.style.backgroundPosition =
+            -randomInt(0, entity.config.frames - 1) * entity.config.size + "px 0";
+        }
+      }
+      entity.el.style.transform =
+        "translate(" + (entity.x - entity.config.size / 2) + "px, " +
+        (entity.y - entity.config.size / 2) + "px) scale(" + entity.scale + ")";
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+</script>
+</body>
+</html>

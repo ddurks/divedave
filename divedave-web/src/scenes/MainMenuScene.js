@@ -1,6 +1,7 @@
-import { HEIGHT, WIDTH } from "../util/Constants.js";
+import { HEIGHT, LEADERBOARD_URL, WIDTH } from "../util/Constants.js";
 import { GameState } from "../util/GameState.js";
-import { fadeOutScene } from "../util/Utilities.js";
+import { LeaderboardClient } from "../util/LeaderboardClient.js";
+import { fadeOutScene, makeRoundedButton } from "../util/Utilities.js";
 import { MenuDave } from "../components/menu/MenuDave.js";
 
 const APP_STORE_URL = "https://apps.apple.com/us/app/dive-dave/id6781949245";
@@ -29,6 +30,16 @@ export class MainMenuScene extends Phaser.Scene {
       "drawvid-handwriting-black",
       "assets/fonts/drawvid-handwriting-black.png",
       "assets/fonts/drawvid-handwriting-black.xml"
+    );
+    this.load.bitmapFont(
+      "drawvid-handwriting-green",
+      "assets/fonts/drawvid-handwriting-green.png",
+      "assets/fonts/drawvid-handwriting-green.xml"
+    );
+    this.load.bitmapFont(
+      "drawvid-handwriting-red",
+      "assets/fonts/drawvid-handwriting-red.png",
+      "assets/fonts/drawvid-handwriting-red.xml"
     );
   }
 
@@ -62,8 +73,215 @@ export class MainMenuScene extends Phaser.Scene {
     this.instructionsGroup = null;
   }
 
+  displayLeaderboard() {
+    if (this.leaderboardGroup) return;
+    this.leaderboardTab = "web";
+    const panelY = HEIGHT / 2 - 45;
+    // Tapping outside the panel dismisses; the panel zone below swallows taps
+    // (and drives drag-scrolling), and the tabs sit above everything.
+    const dismiss = this.add
+      .zone(0, 0, WIDTH, HEIGHT)
+      .setOrigin(0)
+      .setScrollFactor(0)
+      .setDepth(24)
+      .setInteractive();
+    // Closes on release: closing on press would let the same tap's release land
+    // on the App Store badge underneath.
+    dismiss.on("pointerdown", () =>
+      dismiss.once("pointerup", () => this.hideLeaderboard()),
+    );
+    const panel = this.add
+      .image(WIDTH / 2, panelY, "panel")
+      .setScrollFactor(0)
+      .setDepth(25);
+    const panelBlock = this.add
+      .zone(
+        panel.x - panel.displayWidth / 2,
+        panel.y - panel.displayHeight / 2,
+        panel.displayWidth,
+        panel.displayHeight,
+      )
+      .setOrigin(0)
+      .setScrollFactor(0)
+      .setDepth(25)
+      .setInteractive();
+    panelBlock.on("pointerdown", (pointer) => {
+      this.leaderboardDragStartY = pointer.y;
+      this.leaderboardScrollStartY = this.leaderboardRowContainer.y;
+    });
+    const title = this.add
+      .bitmapText(WIDTH / 2, panelY - 390, "drawvid-handwriting-green", "leaderboard", 120)
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(26);
+    const webTab = makeRoundedButton(
+      this,
+      WIDTH / 2 - 130,
+      panelY - 255,
+      "web",
+    );
+    const iosTab = makeRoundedButton(
+      this,
+      WIDTH / 2 + 130,
+      panelY - 255,
+      "ios",
+    );
+    webTab.on("pointerdown", () => this.setLeaderboardTab("web"));
+    iosTab.on("pointerdown", () => this.setLeaderboardTab("ios"));
+    this.leaderboardTabs = { web: webTab, ios: iosTab };
+
+    this.leaderboardViewport = {
+      left: panel.x - panel.displayWidth / 2 + 120,
+      right: panel.x + panel.displayWidth / 2 - 120,
+      top: panelY - 190,
+      // Just inside the panel art's inner frame (the checkered border is thick).
+      // Rows below this are culled (cullLeaderboardRows), not clipped.
+      bottom: panelY + 452,
+    };
+    // No geometry mask: Phaser 4's renderer ignores container.setMask here, so
+    // rows are culled manually (cullLeaderboardRows) — any row not fully inside
+    // the panel band is hidden rather than clipped.
+    this.leaderboardRowContainer = this.add.container(0, 0).setDepth(26);
+    this.leaderboardMaxScroll = 0;
+    this.leaderboardDragStartY = null;
+
+    this.leaderboardPointerMove = (pointer) => {
+      if (this.leaderboardDragStartY === null || !pointer.isDown) return;
+      this.scrollLeaderboardTo(
+        this.leaderboardScrollStartY + pointer.y - this.leaderboardDragStartY,
+      );
+    };
+    this.leaderboardPointerUp = () => {
+      this.leaderboardDragStartY = null;
+    };
+    this.leaderboardWheel = (pointer, over, deltaX, deltaY) => {
+      this.scrollLeaderboardTo(this.leaderboardRowContainer.y - deltaY);
+    };
+    this.input.on("pointermove", this.leaderboardPointerMove);
+    this.input.on("pointerup", this.leaderboardPointerUp);
+    this.input.on("wheel", this.leaderboardWheel);
+
+    this.leaderboardGroup = [
+      dismiss,
+      panel,
+      panelBlock,
+      title,
+      webTab,
+      iosTab,
+      this.leaderboardRowContainer,
+    ];
+    this.updateLeaderboardTabAlpha();
+    this.leaderboardLoading = !GameState.leaderboardTop;
+    this.renderLeaderboardRows();
+    if (this.leaderboardLoading) {
+      LeaderboardClient.refreshTop().then(() => {
+        this.leaderboardLoading = false;
+        if (this.leaderboardGroup) this.renderLeaderboardRows();
+      });
+    }
+  }
+
+  scrollLeaderboardTo(y) {
+    this.leaderboardRowContainer.y = Phaser.Math.Clamp(
+      y,
+      -this.leaderboardMaxScroll,
+      0,
+    );
+    this.cullLeaderboardRows();
+  }
+
+  cullLeaderboardRows() {
+    const viewport = this.leaderboardViewport;
+    const offset = this.leaderboardRowContainer.y;
+    const halfRow = 45;
+    this.leaderboardRowContainer.list.forEach((child) => {
+      const worldY = offset + child.y;
+      child.setVisible(
+        worldY - halfRow >= viewport.top && worldY + halfRow <= viewport.bottom,
+      );
+    });
+  }
+
+  setLeaderboardTab(platform) {
+    if (this.leaderboardTab === platform) return;
+    this.leaderboardTab = platform;
+    this.updateLeaderboardTabAlpha();
+    this.renderLeaderboardRows();
+  }
+
+  updateLeaderboardTabAlpha() {
+    this.leaderboardTabs.web.setAlpha(this.leaderboardTab === "web" ? 1 : 0.55);
+    this.leaderboardTabs.ios.setAlpha(this.leaderboardTab === "ios" ? 1 : 0.55);
+  }
+
+  renderLeaderboardRows() {
+    this.leaderboardRowContainer.removeAll(true);
+    this.leaderboardRowContainer.y = 0;
+    this.leaderboardMaxScroll = 0;
+    const viewport = this.leaderboardViewport;
+    const top = GameState.leaderboardTop;
+    const entries = top ? top[this.leaderboardTab] || [] : null;
+    if (!entries || !entries.length) {
+      const missingMessage = this.leaderboardLoading
+        ? "loading..."
+        : "scores unavailable";
+      this.leaderboardRowContainer.add(
+        this.add
+          .bitmapText(
+            (viewport.left + viewport.right) / 2,
+            viewport.top + 150,
+            "drawvid-handwriting-black",
+            entries ? "no scores yet" : missingMessage,
+            80,
+          )
+          .setOrigin(0.5)
+          .setScrollFactor(0)
+          .setAlpha(0.6),
+      );
+      return;
+    }
+    const rowStep = 98;
+    entries.forEach((entry, i) => {
+      const y = viewport.top + 55 + i * rowStep;
+      const name = this.add
+        .bitmapText(
+          viewport.left,
+          y,
+          "drawvid-handwriting-green",
+          i + 1 + ". " + entry.name,
+          80,
+        )
+        .setOrigin(0, 0.5)
+        .setScrollFactor(0);
+      const score = this.add
+        .bitmapText(viewport.right, y, "drawvid-handwriting-red", entry.score, 80)
+        .setOrigin(1, 0.5)
+        .setScrollFactor(0);
+      const nameScoreGap = 30;
+      const maxNameWidth =
+        viewport.right - viewport.left - score.width - nameScoreGap;
+      name.setScale(Math.min(1, maxNameWidth / name.width));
+      this.leaderboardRowContainer.add([name, score]);
+    });
+    const contentBottom = viewport.top + 55 + (entries.length - 1) * rowStep + 45;
+    this.leaderboardMaxScroll = Math.max(0, contentBottom - viewport.bottom);
+    this.cullLeaderboardRows();
+  }
+
+  hideLeaderboard() {
+    if (!this.leaderboardGroup) return;
+    this.input.off("pointermove", this.leaderboardPointerMove);
+    this.input.off("pointerup", this.leaderboardPointerUp);
+    this.input.off("wheel", this.leaderboardWheel);
+    this.leaderboardGroup.forEach((o) => o.destroy());
+    this.leaderboardGroup = null;
+  }
+
   create() {
     this.starting = false;
+    this.events.once("shutdown", () => {
+      this.leaderboardGroup = null;
+    });
     this.input.keyboard.on("keydown", this.handleKey, this);
     const cover = this.add.image(WIDTH / 2, HEIGHT / 2 - 250, "cover");
     cover.setScale(1.5);
@@ -132,6 +350,20 @@ export class MainMenuScene extends Phaser.Scene {
       if (!appStoreTab) window.location.href = APP_STORE_URL;
     });
 
+    if (LEADERBOARD_URL) {
+      if (!GameState.leaderboardTop) LeaderboardClient.refreshTop();
+      makeRoundedButton(
+        this,
+        WIDTH / 2,
+        70,
+        "leaderboard",
+        0,
+        40,
+        0xffffff,
+        "drawvid-handwriting-black",
+      ).on("pointerdown", () => this.displayLeaderboard());
+    }
+
     this.menuDave = new MenuDave(this, {
       // Feet sit at the frame's bottom edge; a half-frame (128 at scale 1) up
       // puts his bottom edge flush with the bottom of the screen.
@@ -140,6 +372,11 @@ export class MainMenuScene extends Phaser.Scene {
       rightBound: WIDTH - 150,
       scale: 1,
     });
+
+    if (GameState.showLeaderboardOnLoad) {
+      GameState.showLeaderboardOnLoad = false;
+      this.displayLeaderboard();
+    }
   }
 
   update(time, delta) {

@@ -3,6 +3,7 @@ import { IS_MOBILE } from "../../util/Utilities.js";
 
 const REVEAL_BEAT_MS = 400;
 const REVEAL_TWEEN_MS = 200;
+const MAX_LINE_WIDTH = 760;
 
 export class InfoPanel extends Phaser.GameObjects.Group {
   constructor(scene, depth) {
@@ -51,10 +52,13 @@ export class InfoPanel extends Phaser.GameObjects.Group {
 
   display(scene, result, strings, frame, scores) {
     let height = HEIGHT / 2 + 5;
-    const resultFont =
-      result === "FAILED DIVE" || result === "GAME OVER"
-        ? "drawvid-handwriting-red"
-        : "drawvid-handwriting-green";
+    const failedResult =
+      result === "FAILED DIVE" ||
+      result === "GAME OVER" ||
+      result === "STREAK OVER";
+    const resultFont = failedResult
+      ? "drawvid-handwriting-red"
+      : "drawvid-handwriting-green";
     this.tryAgain.setFont(resultFont);
     scene.add
       .bitmapText(WIDTH / 2, height - 375, resultFont, result, 80)
@@ -62,12 +66,11 @@ export class InfoPanel extends Phaser.GameObjects.Group {
       .setDepth(this.baseDepth + 1)
       .setScrollFactor(0);
     strings.forEach((string) => {
-      scene.add
+      const line = scene.add
         .bitmapText(
           WIDTH / 2,
           height,
-          string.includes("rotations") &&
-            (result === "FAILED DIVE" || result === "GAME OVER")
+          string.includes("rotations") && failedResult
             ? "drawvid-handwriting-red"
             : "drawvid-handwriting-black",
           string,
@@ -76,6 +79,7 @@ export class InfoPanel extends Phaser.GameObjects.Group {
         .setOrigin(0.5)
         .setDepth(this.baseDepth + 1)
         .setScrollFactor(0);
+      line.setScale(Math.min(1, MAX_LINE_WIDTH / line.width));
       height += 75;
     });
 
@@ -92,7 +96,7 @@ export class InfoPanel extends Phaser.GameObjects.Group {
       return;
     }
 
-    const signs = [this.score1, this.score2, this.score3];
+    const signs = scores.length ? [this.score1, this.score2, this.score3] : [];
     const numberLabels = scores.map((score, i) =>
       scene.add
         .bitmapText(
@@ -133,21 +137,25 @@ export class InfoPanel extends Phaser.GameObjects.Group {
     });
 
     scene.time.delayedCall(REVEAL_BEAT_MS * (scores.length + 1), () => {
-      if (!isStillValid(this.tryAgain)) return;
-      scene.tweens.add({
-        targets: this.tryAgain,
-        alpha: 1,
-        duration: REVEAL_TWEEN_MS,
-        onComplete: () => {
-          scene.tweens.add({
-            targets: this.tryAgain,
-            alpha: 0.2,
-            duration: 500,
-            yoyo: true,
-            repeat: -1,
-          });
-        },
-      });
+      if (isStillValid(this.tryAgain)) this.revealTryAgain(scene);
+    });
+  }
+
+  revealTryAgain(scene) {
+    this.tryAgain.setVisible(true).setAlpha(0);
+    scene.tweens.add({
+      targets: this.tryAgain,
+      alpha: 1,
+      duration: REVEAL_TWEEN_MS,
+      onComplete: () => {
+        scene.tweens.add({
+          targets: this.tryAgain,
+          alpha: 0.2,
+          duration: 500,
+          yoyo: true,
+          repeat: -1,
+        });
+      },
     });
   }
 

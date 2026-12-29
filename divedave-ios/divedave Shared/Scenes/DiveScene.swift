@@ -1,4 +1,5 @@
 import SpriteKit
+import UIKit
 import os
 
 private let logger = Logger(subsystem: "com.drawvid.divedave", category: "gameplay")
@@ -43,9 +44,15 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     var gettingoutdave: AnimatedSprite!
     var platformTop: SKSpriteNode!
     var goalRotations: Double = 0.5
-    var highScoreSession = false
+    var streakSummary: (streak: Int, score: Int, newRecord: Bool)?
     var info: InfoPanel!
-    var highScorePanel: InfoPanel!
+    private var nameEntryShowing = false
+    private var nameEntryField: UITextField?
+    private var isSubmittingScore = false
+    private var isLeavingForMenu = false
+    private var nameEntryNodes: [SKNode] = []
+    private var nameEntryScore = 0
+    private var nameEntryStreak = 0
     private var atmosphere: Atmosphere!
     private var cameraController: CameraController!
     private var davePlayer: DavePlayer!
@@ -166,7 +173,6 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
 
     func setupInfoPanels() {
         info = InfoPanel(scene: self, depth: 20);
-        highScorePanel = InfoPanel(scene: self, depth: 24)
     }
 
     func setupHeightLabels() {
@@ -220,6 +226,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     }
 
     func resetScene() {
+        guard !isSubmittingScore else { return }
         if (self.diveComplete && self.readyForReset) {
             if (!GameState.shared.challengeMode) {
                 // 3–100 m dive (platformHeight / 200 = metres); static so the
@@ -539,14 +546,43 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
                 let result = scoreDive()
                 hud.setRunningStreak(streak: GameState.shared.streak)
                 hud.setRunningScore(score: GameState.shared.totalScore)
-                let displayStrings = [
-                    "height: \(GameState.shared.stats.height)m",
-                    "entry angle: \(GameState.shared.stats.angle)",
-                    "rotations: \(GameState.shared.stats.rotations)"
-                ]
+                let panelResult: String
+                let displayStrings: [String]
+                let panelFrame: Int
+                let panelScores: [Int]?
+                if let summary = streakSummary {
+                    streakSummary = nil
+                    panelResult = GameState.shared.challengeMode ? "GAME OVER" : "STREAK OVER"
+                    displayStrings = [
+                        "streak: \(summary.streak) dives",
+                        (summary.newRecord ? "NEW HIGH SCORE: " : "score: ") + "\(summary.score)",
+                        "final height: \(GameState.shared.stats.height)m"
+                    ]
+                    panelFrame = summary.newRecord ? 3 : GameState.shared.stats.emotionFrame
+                    let qualifies = GameState.shared.challengeMode && LeaderboardClient.qualifies(score: summary.score)
+                    // nil defers "tap to dive again" so the name-entry form owns
+                    // the lower panel until the player submits or skips.
+                    panelScores = qualifies ? nil : []
+                    if qualifies {
+                        let qualifyingScore = summary.score
+                        let qualifyingStreak = summary.streak
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                            self.showNameEntry(score: qualifyingScore, streak: qualifyingStreak)
+                        }
+                    }
+                } else {
+                    panelResult = result
+                    displayStrings = [
+                        "height: \(GameState.shared.stats.height)m",
+                        "entry angle: \(GameState.shared.stats.angle)",
+                        "rotations: \(GameState.shared.stats.rotations)"
+                    ]
+                    panelFrame = GameState.shared.stats.emotionFrame
+                    panelScores = GameState.shared.stats.scores
+                }
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                    self.info.display(result: result, strings: displayStrings, frame: GameState.shared.stats.emotionFrame, scores: GameState.shared.stats.scores)
+                    self.info.display(result: panelResult, strings: displayStrings, frame: panelFrame, scores: panelScores)
                     self.hud.setVisible(false)
                 }
 
@@ -688,7 +724,8 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
 
             if GameState.shared.challengeMode && GameState.shared.totalScore > GameState.shared.highScore {
                 GameState.shared.highScore = GameState.shared.totalScore
-                highScoreSession = true
+                GameState.shared.highScoreSession = true
+                LeaderboardClient.refreshTop()
 
                 hud.highScoreLabel.isHidden = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
@@ -699,18 +736,17 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
             return "SUCCESS"
 
         case .failure:
-            if highScoreSession {
-                highScorePanel.display(result: "GAME OVER",  strings: [
-                    "",
-                    "NEW HIGH SCORE: \(GameState.shared.totalScore)",
-                    "",
-                    "final height: \(GameState.shared.stats.height)m",
-                    "streak: \(GameState.shared.streak) dives",
-                ], frame: 3, scores: nil)
+            if GameState.shared.streak > 0 {
+                streakSummary = (
+                    streak: GameState.shared.streak,
+                    score: GameState.shared.totalScore,
+                    newRecord: GameState.shared.highScoreSession
+                )
             }
 
             GameState.shared.streak = 0
             GameState.shared.totalScore = 0
+            GameState.shared.highScoreSession = false
 
             return "FAILED DIVE"
         }
@@ -718,6 +754,22 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if nameEntryShowing {
+            guard let touch = touches.first else { return }
+            let node = atPoint(touch.location(in: self))
+            let name = node.name ?? node.parent?.name
+            if name == "nameSubmit" {
+                submitNameEntry()
+            } else if name == "nameSkip" {
+                dismissNameEntry()
+                info.revealTryAgain()
+            } else {
+                // Tapping the panel dismisses the keyboard, revealing the
+                // submit/skip buttons if it was covering them.
+                nameEntryField?.resignFirstResponder()
+            }
+            return
+        }
         if (self.diveComplete) {
             resetScene()
         }
@@ -732,13 +784,14 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     func handleKey(_ keyCode: UIKeyboardHIDUsage, pressed: Bool) -> Bool {
         switch keyCode {
         case .keyboardReturnOrEnter, .keypadEnter:
-            if pressed, diveComplete { resetScene() }
+            if pressed, nameEntryShowing { submitNameEntry() }
+            else if pressed, diveComplete { resetScene() }
             return true
         case .keyboardEscape:
             if pressed { prepareAndPresentMainMenuScene() }
             return true
         default:
-            guard let button = hudButton(for: keyCode) else { return false }
+            guard !nameEntryShowing, let button = hudButton(for: keyCode) else { return false }
             if pressed { button.press() } else { button.release() }
             return true
         }
@@ -890,7 +943,152 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         }
     }
 
+    private func makeNameEntryButton(text: String, name: String, fillColor: SKColor, textColor: SKColor) -> SKShapeNode {
+        let label = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        label.text = text
+        label.fontSize = 50
+        label.fontColor = textColor
+        label.verticalAlignmentMode = .center
+        label.name = name
+        let box = SKShapeNode(rectOf: CGSize(width: label.frame.width + 80, height: label.frame.height + 40), cornerRadius: 20)
+        box.fillColor = fillColor
+        box.strokeColor = .black
+        box.lineWidth = 3
+        box.zPosition = 25
+        box.name = name
+        box.addChild(label)
+        return box
+    }
+
+    func showNameEntry(score: Int, streak: Int) {
+        guard let view = self.view, !nameEntryShowing, !isLeavingForMenu else { return }
+        nameEntryShowing = true
+        nameEntryScore = score
+        nameEntryStreak = streak
+
+        let prompt = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        prompt.text = "TOP 10 SCORE!"
+        prompt.fontSize = 60
+        prompt.fontColor = Game.customGreen
+        prompt.position = CGPoint(x: size.width / 2, y: size.height / 2 - 232)
+        prompt.zPosition = 25
+        addChild(prompt)
+
+        let submit = makeNameEntryButton(text: "submit", name: "nameSubmit",
+                                         fillColor: SKColor(red: 0.18, green: 0.5, blue: 0.93, alpha: 1), textColor: .white)
+        let skip = makeNameEntryButton(text: "skip", name: "nameSkip",
+                                       fillColor: .white, textColor: Game.customGreen)
+
+        let buttonY = size.height / 2 - 396
+        let gap: CGFloat = 40
+        let buttonsLeft = size.width / 2 - (skip.frame.width + gap + submit.frame.width) / 2
+        skip.position = CGPoint(x: buttonsLeft + skip.frame.width / 2, y: buttonY)
+        submit.position = CGPoint(x: buttonsLeft + skip.frame.width + gap + submit.frame.width / 2, y: buttonY)
+        addChild(submit)
+        addChild(skip)
+        nameEntryNodes = [prompt, submit, skip]
+
+        // SpriteKit has no text input, so overlay a UITextField converted from
+        // scene coordinates into the SKView's aspect-fit-scaled space.
+        let fieldCenter = CGPoint(x: size.width / 2, y: size.height / 2 - 296)
+        let fieldSceneW: CGFloat = 640
+        let halfW = fieldSceneW / 2, halfH: CGFloat = 42
+        let leftView = view.convert(CGPoint(x: fieldCenter.x - halfW, y: fieldCenter.y), from: self)
+        let rightView = view.convert(CGPoint(x: fieldCenter.x + halfW, y: fieldCenter.y), from: self)
+        let topView = view.convert(CGPoint(x: fieldCenter.x, y: fieldCenter.y + halfH), from: self)
+        let bottomView = view.convert(CGPoint(x: fieldCenter.x, y: fieldCenter.y - halfH), from: self)
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: abs(rightView.x - leftView.x), height: abs(bottomView.y - topView.y)))
+        field.center = view.convert(fieldCenter, from: self)
+        field.borderStyle = .roundedRect
+        field.backgroundColor = .white
+        // Explicit black — the default .label color renders white in dark mode,
+        // invisible on the white field background.
+        field.textColor = .black
+        field.textAlignment = .center
+        field.placeholder = "your name"
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .done
+        let saved = StatsStore.playerName
+        field.text = saved.isEmpty ? "DAVE" : saved
+        // Font is in view points but everything else is sized in scene units, so
+        // scale it by the scene→view aspect-fit factor.
+        let sceneScale = abs(rightView.x - leftView.x) / fieldSceneW
+        let fieldFontSize = 60 * sceneScale
+        field.font = UIFont(name: "DrawvidHand-Regular", size: fieldFontSize) ?? UIFont.systemFont(ofSize: fieldFontSize)
+        field.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(nameEntryKeyboardWillShow(_:)),
+                                               name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(nameEntryKeyboardWillHide(_:)),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
+        view.addSubview(field)
+        field.becomeFirstResponder()
+        field.selectAll(nil)
+        nameEntryField = field
+    }
+
+    // The name entry sits low in the scene, so the soft keyboard covers it.
+    // Lift the whole SKView (the field is one of its subviews, so it rides along)
+    // just enough for the buttons to clear the keyboard; the vacated strip is under the keyboard.
+    @objc private func nameEntryKeyboardWillShow(_ note: Notification) {
+        guard nameEntryShowing, let view = self.view,
+              let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+        else { return }
+        let keyboardTop = view.convert(frame, from: nil).minY
+        let buttonsBottom = nameEntryNodes.map { $0.frame.minY }.min() ?? 0
+        let lift = view.convert(CGPoint(x: 0, y: buttonsBottom), from: self).y + 12 - keyboardTop - view.transform.ty
+        guard lift > 0 else { return }
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        UIView.animate(withDuration: duration) {
+            view.transform = CGAffineTransform(translationX: 0, y: -lift)
+        }
+    }
+
+    @objc private func nameEntryKeyboardWillHide(_ note: Notification) {
+        guard let view = self.view else { return }
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        UIView.animate(withDuration: duration) {
+            view.transform = .identity
+        }
+    }
+
+    func submitNameEntry() {
+        let name = LeaderboardClient.sanitizeName(nameEntryField?.text ?? "")
+        guard !name.isEmpty else { return }
+        StatsStore.playerName = name
+        let score = nameEntryScore
+        let streak = nameEntryStreak
+        dismissNameEntry()
+        isSubmittingScore = true
+        LeaderboardClient.submit(name: name, score: score, streak: streak) { [weak self] accepted in
+            guard let self = self, !self.isLeavingForMenu else { return }
+            self.isSubmittingScore = false
+            guard accepted else {
+                self.info.revealTryAgain()
+                return
+            }
+            GameState.shared.showLeaderboardOnLoad = true
+            self.prepareAndPresentMainMenuScene()
+        }
+    }
+
+    func dismissNameEntry() {
+        guard nameEntryShowing else { return }
+        nameEntryShowing = false
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+        nameEntryField?.resignFirstResponder()
+        nameEntryField?.removeFromSuperview()
+        nameEntryField = nil
+        view?.transform = .identity
+        nameEntryNodes.forEach { $0.removeFromParent() }
+        nameEntryNodes = []
+    }
+
     func prepareAndPresentMainMenuScene() {
+        guard !isLeavingForMenu else { return }
+        isLeavingForMenu = true
+        dismissNameEntry()
         let m = GameState.shared.metrics
         let mainMenuScene = MainMenuScene(size: CGSize(width: m.width, height: m.height))
         mainMenuScene.backgroundColor = SKColor(red: 0.74, green: 0.84, blue: 1.0, alpha: 1.0)
@@ -898,8 +1096,22 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         mainMenuScene.setupMenu()
         self.diveComplete = true
         self.readyForReset = true
+        GameState.shared.streak = 0
         GameState.shared.totalScore = 0
+        GameState.shared.highScoreSession = false
         GameState.shared.platformHeight = 600
         self.view?.presentScene(mainMenuScene, transition: SKTransition.crossFade(withDuration: 0.5))
+    }
+}
+
+extension DiveScene: UITextFieldDelegate {
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        let edited = ((textField.text ?? "") as NSString).replacingCharacters(in: range, with: string)
+        return edited.count <= Game.leaderboardNameMax
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        submitNameEntry()
+        return true
     }
 }

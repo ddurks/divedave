@@ -15,6 +15,19 @@ final class MainMenuScene: SKScene {
     private var userClickedStart = false
     private var loadingDave: SKSpriteNode!
     private var menuDave: MenuDave?
+    private var isShowingLeaderboard = false
+    private var isLoadingLeaderboard = false
+    private var leaderboardTab = "web"
+    private var leaderboardNodes: [SKNode] = []
+    private var leaderboardPanel: SKSpriteNode!
+    private var leaderboardWebTab: SKShapeNode!
+    private var leaderboardIosTab: SKShapeNode!
+    private var leaderboardRowsNode: SKNode!
+    private var leaderboardViewport = CGRect.zero
+    private var leaderboardMaxScroll: CGFloat = 0
+    private var leaderboardTouchStartY: CGFloat?
+    private var leaderboardScrollStartY: CGFloat = 0
+    private var leaderboardDidDrag = false
 
     // Shrink the menu chrome on iPad to match the in-game HUD; 1.0 on phones.
     private var hudScale: CGFloat { GameState.shared.metrics.hudScale }
@@ -53,7 +66,192 @@ final class MainMenuScene: SKScene {
             displayHighScore(highScore)
         }
 
+        if !Game.leaderboardURL.isEmpty {
+            if GameState.shared.leaderboardTop == nil {
+                LeaderboardClient.refreshTop()
+            }
+            setupLeaderboardLink()
+        }
+
         setupMenuDave()
+
+        if GameState.shared.showLeaderboardOnLoad {
+            GameState.shared.showLeaderboardOnLoad = false
+            showLeaderboard()
+        }
+    }
+
+    private func setupLeaderboardLink() {
+        let label = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        label.text = "leaderboard"
+        label.fontSize = 60 * hudScale
+        label.fontColor = .black
+        label.verticalAlignmentMode = .center
+        label.name = "leaderboardLink"
+        let boxSize = CGSize(width: label.frame.width + 90 * hudScale, height: label.frame.height + 40 * hudScale)
+        let box = SKShapeNode(rectOf: boxSize, cornerRadius: 20 * hudScale)
+        box.fillColor = .white
+        box.strokeColor = .black
+        box.lineWidth = 3
+        // 0.88, not higher: the box's top edge must clear the Dynamic Island /
+        // notch, which reaches down to roughly 0.93 of scene height.
+        box.position = CGPoint(x: self.size.width / 2, y: self.size.height * 0.88)
+        box.zPosition = 3
+        box.name = "leaderboardLink"
+        box.addChild(label)
+        addChild(box)
+    }
+
+    private func makeLeaderboardTab(text: String, name: String, position: CGPoint) -> SKShapeNode {
+        let label = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        label.text = text
+        label.fontSize = 44
+        label.fontColor = Game.customGreen
+        label.verticalAlignmentMode = .center
+        label.name = name
+        let box = SKShapeNode(rectOf: CGSize(width: label.frame.width + 80, height: label.frame.height + 36), cornerRadius: 20)
+        box.fillColor = .white
+        box.strokeColor = .black
+        box.lineWidth = 3
+        box.position = position
+        // Above the rows: the crop node hides scrolled-off rows but they still
+        // win hit tests over anything at the same depth.
+        box.zPosition = 27
+        box.name = name
+        box.addChild(label)
+        return box
+    }
+
+    func showLeaderboard() {
+        guard !isShowingLeaderboard else { return }
+        isShowingLeaderboard = true
+        leaderboardTab = "ios"
+
+        // Native 1024px panel size, centered — matches web, which never
+        // stretches it to the full 1250 scene width like the instructions do.
+        let panel = SKSpriteNode(imageNamed: "panel")
+        panel.position = CGPoint(x: self.size.width / 2, y: self.size.height / 2)
+        panel.zPosition = 25
+        addChild(panel)
+        leaderboardPanel = panel
+
+        let title = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        title.text = "leaderboard"
+        title.fontSize = 120
+        title.fontColor = Game.customGreen
+        title.position = CGPoint(x: self.size.width / 2, y: panel.frame.maxY - 190)
+        title.zPosition = 26
+        addChild(title)
+
+        let tabY = title.position.y - 110
+        leaderboardWebTab = makeLeaderboardTab(text: "web", name: "leaderboardTabWeb",
+                                               position: CGPoint(x: self.size.width / 2 - 130, y: tabY))
+        leaderboardIosTab = makeLeaderboardTab(text: "ios", name: "leaderboardTabIos",
+                                               position: CGPoint(x: self.size.width / 2 + 130, y: tabY))
+        addChild(leaderboardWebTab)
+        addChild(leaderboardIosTab)
+
+        // Bottom edge sits just inside the panel art's inner frame (the
+        // checkered border is thick — mirrors web's panelY+452). The crop node
+        // clips rows there rather than letting them spill onto the frame/sky.
+        let viewportBottom = panel.frame.midY - 410
+        leaderboardViewport = CGRect(
+            x: panel.frame.minX + 120,
+            y: viewportBottom,
+            width: panel.frame.width - 240,
+            height: (tabY - 90) - viewportBottom
+        )
+        let crop = SKCropNode()
+        crop.zPosition = 26
+        let mask = SKSpriteNode(color: .white, size: leaderboardViewport.size)
+        mask.position = CGPoint(x: leaderboardViewport.midX, y: leaderboardViewport.midY)
+        crop.maskNode = mask
+        leaderboardRowsNode = SKNode()
+        crop.addChild(leaderboardRowsNode)
+        addChild(crop)
+
+        leaderboardNodes = [panel, title, leaderboardWebTab, leaderboardIosTab, crop]
+        updateLeaderboardTabAlpha()
+        isLoadingLeaderboard = GameState.shared.leaderboardTop == nil
+        renderLeaderboardRows()
+        if isLoadingLeaderboard {
+            LeaderboardClient.refreshTop { [weak self] in
+                guard let self = self else { return }
+                self.isLoadingLeaderboard = false
+                guard self.isShowingLeaderboard else { return }
+                self.renderLeaderboardRows()
+            }
+        }
+    }
+
+    func setLeaderboardTab(_ platform: String) {
+        guard leaderboardTab != platform else { return }
+        leaderboardTab = platform
+        updateLeaderboardTabAlpha()
+        renderLeaderboardRows()
+    }
+
+    private func updateLeaderboardTabAlpha() {
+        leaderboardWebTab.alpha = leaderboardTab == "web" ? 1 : 0.55
+        leaderboardIosTab.alpha = leaderboardTab == "ios" ? 1 : 0.55
+    }
+
+    private func renderLeaderboardRows() {
+        leaderboardRowsNode.removeAllChildren()
+        leaderboardRowsNode.position = .zero
+        leaderboardMaxScroll = 0
+
+        let top = GameState.shared.leaderboardTop
+        let entries = top.map { leaderboardTab == "web" ? $0.web : $0.ios }
+        let startY = leaderboardViewport.maxY - 55
+
+        guard let entries = entries, !entries.isEmpty else {
+            let message = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+            message.text = top != nil ? "no scores yet" : isLoadingLeaderboard ? "loading..." : "scores unavailable"
+            message.fontSize = 80
+            message.fontColor = .black
+            message.alpha = 0.6
+            message.position = CGPoint(x: leaderboardViewport.midX, y: startY - 120)
+            leaderboardRowsNode.addChild(message)
+            return
+        }
+
+        let rowStep: CGFloat = 98
+        for (index, entry) in entries.enumerated() {
+            let y = startY - CGFloat(index) * rowStep
+            let name = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+            name.text = "\(index + 1). \(entry.name)"
+            name.fontSize = 80
+            name.fontColor = Game.customGreen
+            name.horizontalAlignmentMode = .left
+            name.verticalAlignmentMode = .center
+            name.position = CGPoint(x: leaderboardViewport.minX + 10, y: y)
+            leaderboardRowsNode.addChild(name)
+            let score = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+            score.text = "\(entry.score)"
+            score.fontSize = 80
+            score.fontColor = Game.customRed
+            score.horizontalAlignmentMode = .right
+            score.verticalAlignmentMode = .center
+            score.position = CGPoint(x: leaderboardViewport.maxX - 10, y: y)
+            leaderboardRowsNode.addChild(score)
+            let nameScoreGap: CGFloat = 30
+            let maxNameWidth = score.frame.minX - nameScoreGap - name.frame.minX
+            name.setScale(min(1, maxNameWidth / name.frame.width))
+        }
+        let contentBottom = startY - CGFloat(entries.count - 1) * rowStep - 45
+        leaderboardMaxScroll = max(0, leaderboardViewport.minY - contentBottom)
+    }
+
+    func hideLeaderboard() {
+        guard isShowingLeaderboard else { return }
+        isShowingLeaderboard = false
+        leaderboardNodes.forEach { $0.removeFromParent() }
+        leaderboardNodes = []
+        leaderboardPanel = nil
+        leaderboardRowsNode = nil
+        leaderboardTouchStartY = nil
+        leaderboardDidDrag = false
     }
 
     private func setupMenuDave() {
@@ -171,8 +369,52 @@ final class MainMenuScene: SKScene {
             return
         }
         let touchedNode = self.atPoint(touch.location(in: self))
+        if isShowingLeaderboard {
+            leaderboardTouchStartY = touch.location(in: self).y
+            leaderboardScrollStartY = leaderboardRowsNode.position.y
+            leaderboardDidDrag = false
+            return
+        }
+        if touchedNode.name == "leaderboardLink" {
+            showLeaderboard()
+            return
+        }
         if let button = touchedNode as? MenuButton {
             button.triggerAction()
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isShowingLeaderboard, let startY = leaderboardTouchStartY, let touch = touches.first else { return }
+        let dy = touch.location(in: self).y - startY
+        if abs(dy) > 12 {
+            leaderboardDidDrag = true
+        }
+        leaderboardRowsNode.position.y = min(max(leaderboardScrollStartY + dy, 0), leaderboardMaxScroll)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // leaderboardTouchStartY is only set by touches that BEGAN while the
+        // board was up — without this guard, releasing the very tap that
+        // opened it (on the link, outside the panel) would instantly close it.
+        guard isShowingLeaderboard, leaderboardTouchStartY != nil, let touch = touches.first else { return }
+        let didDrag = leaderboardDidDrag
+        leaderboardTouchStartY = nil
+        leaderboardDidDrag = false
+        guard !didDrag else { return }
+        let location = touch.location(in: self)
+        let touchedNode = atPoint(location)
+        let name = touchedNode.name ?? touchedNode.parent?.name
+        if name == "leaderboardTabWeb" {
+            setLeaderboardTab("web")
+            return
+        }
+        if name == "leaderboardTabIos" {
+            setLeaderboardTab("ios")
+            return
+        }
+        if let panel = leaderboardPanel, !panel.frame.contains(location) {
+            hideLeaderboard()
         }
     }
 

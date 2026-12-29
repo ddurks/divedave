@@ -33,6 +33,16 @@ export const PLANE_PARALLAX = 0.8;
 export const UFO_PARALLAX = 1.0;
 
 export const HIGH_SCORE_KEY = "highScore";
+
+// Empty URL disables all leaderboard features (safe pre-deploy state).
+// Populated by divedave-leaderboard/deploy.sh output — no trailing slash.
+export const LEADERBOARD_URL = "https://divedave-leaderboard.drawvid.com";
+export const LEADERBOARD_TOP_N = 10;
+export const LEADERBOARD_NAME_MAX = 10;
+// Request-signing secret (mirrors divedave-leaderboard/deploy.sh). Deters
+// drive-by forged submissions only — the web bundle is public, so this is
+// obscurity, not security.
+export const LEADERBOARD_SECRET = "98b13b72c3f9ecf7a7c5ea69b9fdf7b1";
 // === End shared block. ===
 
 // Phaser Arcade gravity (px/s² at a fixed 60 Hz step). Engine-specific: iOS's

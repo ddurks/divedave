@@ -42,6 +42,36 @@ export function makeShadowedBitmapText(scene, x, y, font, text, size, offset = 4
   return scene.add.container(x, y, [shadow, main]);
 }
 
+const BUTTON_CORNER_RADIUS = 20;
+
+export function makeRoundedButton(
+  scene,
+  x,
+  y,
+  label,
+  depth = 26,
+  fontSize = 40,
+  fillColor = 0xffffff,
+  font = "drawvid-handwriting-green",
+) {
+  const text = scene.add.bitmapText(0, 0, font, label, fontSize).setOrigin(0.5);
+  const width = text.width + 70;
+  const height = text.height + 30;
+  const box = scene.add.graphics();
+  box.fillStyle(fillColor);
+  box.lineStyle(3, 0x000000);
+  box.fillRoundedRect(-width / 2, -height / 2, width, height, BUTTON_CORNER_RADIUS);
+  box.strokeRoundedRect(-width / 2, -height / 2, width, height, BUTTON_CORNER_RADIUS);
+  const button = scene.add
+    .container(x, y, [box, text])
+    .setSize(width, height)
+    .setScrollFactor(0)
+    .setDepth(depth)
+    .setInteractive({ useHandCursor: true });
+  button.buttonWidth = width;
+  return button;
+}
+
 export function fadeOutScene(sceneName, context, height) {
   context.cameras.main.fadeOut(250);
   context.time.addEvent({

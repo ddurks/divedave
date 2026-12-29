@@ -4,6 +4,7 @@ import {
   GRAVITY,
   HEIGHT,
   JUMP_VELOCITY,
+  LEADERBOARD_NAME_MAX,
   MAX_BOOST,
   MIDDLE_COLOR,
   PLATFORM_SECTION_START_Y,
@@ -16,11 +17,13 @@ import {
   WIDTH,
 } from "../util/Constants.js";
 import { GameState } from "../util/GameState.js";
+import { LeaderboardClient } from "../util/LeaderboardClient.js";
 import {
   diff,
   fadeOutScene,
   getRandomInt,
   getRandomIntInclusive,
+  makeRoundedButton,
   makeShadowedBitmapText,
 } from "../util/Utilities.js";
 import { StatsStore } from "../util/StatsStore.js";
@@ -81,6 +84,8 @@ export class DiveScene extends Phaser.Scene {
     this.sceneHeight = data.height;
     this.diveComplete = false;
     this.readyForReset = false;
+    this.streakSummary = null;
+    this.nameEntryOpen = false;
     this.resetDiveAttempt();
     this.stats = {
       angle: 0,
@@ -343,7 +348,6 @@ export class DiveScene extends Phaser.Scene {
     this.goState = "idle";
 
     this.info = new InfoPanel(this, 20);
-    this.highScorePanel = new InfoPanel(this, 24);
     this.highScoreText = makeShadowedBitmapText(
       this,
       WIDTH / 2,
@@ -729,17 +733,43 @@ export class DiveScene extends Phaser.Scene {
       const result = this.applyDiveOutcome();
       this.runningStreak.setText("streak: " + GameState.streak);
       this.runningScore.setText("score: " + GameState.totalScore);
-      this.info.display(
-        this,
-        result,
-        [
-          "height: " + this.stats.height + "m",
-          "entry angle: " + this.stats.angle,
-          "rotations: " + this.stats.rotations,
-        ],
-        this.stats.emotionFrame,
-        this.stats.scores,
-      );
+      if (this.streakSummary) {
+        const summary = this.streakSummary;
+        this.streakSummary = null;
+        const qualifies =
+          GameState.challengeMode && LeaderboardClient.qualifies(summary.score);
+        this.info.display(
+          this,
+          GameState.challengeMode ? "GAME OVER" : "STREAK OVER",
+          [
+            "streak: " + summary.streak + " dives",
+            (summary.newRecord ? "NEW HIGH SCORE: " : "score: ") +
+              summary.score,
+            "final height: " + this.stats.height + "m",
+          ],
+          summary.newRecord ? 3 : this.stats.emotionFrame,
+          // null defers "tap to dive again" so the name-entry form owns the
+          // lower panel until the player submits or skips.
+          qualifies ? null : [],
+        );
+        if (qualifies) {
+          this.time.delayedCall(800, () =>
+            this.openNameEntry(summary.score, summary.streak),
+          );
+        }
+      } else {
+        this.info.display(
+          this,
+          result,
+          [
+            "height: " + this.stats.height + "m",
+            "entry angle: " + this.stats.angle,
+            "rotations: " + this.stats.rotations,
+          ],
+          this.stats.emotionFrame,
+          this.stats.scores,
+        );
+      }
       this.hud.setVisible(false);
       const splash = this.add.sprite(
         dave.x,
@@ -775,16 +805,18 @@ export class DiveScene extends Phaser.Scene {
       this.goalRotations = getRandomIntInclusive(minHalfFlips, halfFlips) / 2;
     }
 
+    const goalText =
+      "GOAL: " +
+      this.goalRotations +
+      (this.goalRotations < 1.5 ? " FLIP" : " FLIPS");
     this.add
-      .bitmapText(
-        WIDTH - 25,
-        25,
-        "drawvid-handwriting-green",
-        "GOAL: " +
-          this.goalRotations +
-          (this.goalRotations < 1.5 ? " FLIP" : " FLIPS"),
-        65,
-      )
+      .bitmapText(WIDTH - 25 + 5, 25 + 5, "drawvid-handwriting-black", goalText, 65)
+      .setOrigin(1, 0)
+      .setScrollFactor(0)
+      .setDepth(14)
+      .setActive(false);
+    this.add
+      .bitmapText(WIDTH - 25, 25, "drawvid-handwriting-green", goalText, 65)
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(14)
@@ -847,33 +879,130 @@ export class DiveScene extends Phaser.Scene {
         StatsStore.saveHighScore(GameState.totalScore);
         GameState.highScore = GameState.totalScore;
         GameState.highScoreSession = true;
+        LeaderboardClient.refreshTop();
         this.highScoreText.setVisible(true);
         this.time.delayedCall(5000, () => this.highScoreText.setVisible(false));
       }
       return "SUCCESS";
     }
 
-    if (GameState.highScoreSession) {
-      this.highScorePanel.display(
-        this,
-        "GAME OVER",
-        [
-          "",
-          "NEW HIGH SCORE: " + GameState.totalScore,
-          "",
-          "final height: " + this.stats.height + "m",
-          "streak: " + GameState.streak + " dives",
-        ],
-        3,
-        null,
-      );
+    if (GameState.streak > 0) {
+      this.streakSummary = {
+        streak: GameState.streak,
+        score: GameState.totalScore,
+        newRecord: GameState.highScoreSession,
+      };
     }
     GameState.streak = 0;
     GameState.totalScore = 0;
+    GameState.highScoreSession = false;
     return "FAILED DIVE";
   }
 
+  openNameEntry(score, streak) {
+    this.nameEntryOpen = true;
+    this.input.keyboard.disableGlobalCapture();
+    const promptY = HEIGHT / 2 + 228;
+    const inputY = HEIGHT / 2 + 304;
+    const buttonY = HEIGHT / 2 + 396;
+    const prompt = this.add
+      .bitmapText(
+        WIDTH / 2,
+        promptY,
+        "drawvid-handwriting-green",
+        "TOP 10 SCORE!",
+        55,
+      )
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(24);
+    const inputWidth = 640;
+    const input = this.add
+      .dom(WIDTH / 2, inputY)
+      .createFromHTML(
+        '<input id="lb-name" maxlength="' +
+          LEADERBOARD_NAME_MAX +
+          "\" autocomplete=\"off\" placeholder=\"your name\" style=\"box-sizing:border-box;font-size:56px;width:" +
+          inputWidth +
+          "px;text-align:center;padding:5px 10px;border:3px solid #000;border-radius:10px;font-family:DrawvidHand,sans-serif;color:#000;background:#fff;-webkit-text-fill-color:#000;\">",
+      )
+      .setScrollFactor(0)
+      .setDepth(30);
+    const inputEl = input.getChildByID("lb-name");
+    inputEl.value = StatsStore.loadPlayerName() || "DAVE";
+    const submitBtn = makeRoundedButton(
+      this,
+      0,
+      buttonY,
+      "submit",
+      24,
+      38,
+      0x2f80ed,
+      "drawvid-handwriting-white",
+    );
+    const skipBtn = makeRoundedButton(
+      this,
+      0,
+      buttonY,
+      "skip",
+      24,
+      38,
+      0xffffff,
+      "drawvid-handwriting-green",
+    );
+    const gap = 40;
+    const buttonsLeft =
+      WIDTH / 2 - (skipBtn.buttonWidth + gap + submitBtn.buttonWidth) / 2;
+    skipBtn.x = buttonsLeft + skipBtn.buttonWidth / 2;
+    submitBtn.x = buttonsLeft + skipBtn.buttonWidth + gap + submitBtn.buttonWidth / 2;
+    this.nameEntryObjects = [prompt, input, submitBtn, skipBtn];
+
+    const submit = () => {
+      const name = LeaderboardClient.sanitizeName(inputEl.value);
+      if (!name) return;
+      StatsStore.savePlayerName(name);
+      this.destroyNameEntry();
+      const submittingInfo = this.info;
+      const playerLeft = () =>
+        this.info !== submittingInfo || !this.sys.isActive();
+      LeaderboardClient.submitScore(name, score, streak).then((result) => {
+        if (result && result.ok) {
+          GameState.leaderboardTop = null;
+          LeaderboardClient.refreshTop().then(() => {
+            if (playerLeft()) return;
+            GameState.showLeaderboardOnLoad = true;
+            fadeOutScene("MainMenu", this);
+          });
+        } else if (!playerLeft()) {
+          this.nameEntryOpen = false;
+          this.info.revealTryAgain(this);
+        }
+      });
+    };
+    submitBtn.on("pointerdown", submit);
+    inputEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit();
+    });
+    skipBtn.on("pointerdown", (pointer, x, y, event) => {
+      // Otherwise the same tap reaches the scene's tap-to-restart handler.
+      event.stopPropagation();
+      this.destroyNameEntry();
+      this.nameEntryOpen = false;
+      this.info.revealTryAgain(this);
+    });
+    inputEl.focus();
+    inputEl.select();
+  }
+
+  destroyNameEntry() {
+    if (!this.nameEntryObjects) return;
+    this.nameEntryObjects.forEach((o) => o.destroy());
+    this.nameEntryObjects = null;
+    this.input.keyboard.enableGlobalCapture();
+  }
+
   resetScene() {
+    if (this.nameEntryOpen) return;
     if (!(this.diveComplete && this.readyForReset)) return;
     if (!GameState.challengeMode) {
       // 3–100 m dive (height label = (sceneHeight − PLATFORM_TOP_Y − 100)/200 m),

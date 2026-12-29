@@ -4,6 +4,7 @@ on:
     branches: [main, master]
     paths:
       - 'divedave-web/**'
+      - 'tools/build-web.sh'
   workflow_dispatch:
 jobs:
   deploy:
@@ -19,9 +20,11 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::593615615124:role/divedave-deploy
           aws-region: us-east-1
+      - name: Build with versioned script URLs
+        run: tools/build-web.sh "$RUNNER_TEMP/web" "${GITHUB_SHA::12}"
       - name: Sync assets (long cache)
-        run: aws s3 sync divedave-web s3://divedave.drawvid.com --delete --exclude "*.html" --exclude "node_modules/*" --exclude ".git/*" --exclude "*.DS_Store" --cache-control "public, max-age=31536000, immutable"
+        run: aws s3 sync "$RUNNER_TEMP/web" s3://divedave.drawvid.com --delete --exclude "*.html" --exclude "node_modules/*" --exclude ".git/*" --exclude "*.DS_Store" --cache-control "public, max-age=31536000, immutable"
       - name: Sync HTML (short cache)
-        run: aws s3 sync divedave-web s3://divedave.drawvid.com --exclude "*" --include "*.html" --exclude "node_modules/*" --cache-control "public, max-age=3600"
+        run: aws s3 sync "$RUNNER_TEMP/web" s3://divedave.drawvid.com --exclude "*" --include "*.html" --exclude "node_modules/*" --cache-control "public, max-age=3600"
       - name: Invalidate CloudFront
         run: aws cloudfront create-invalidation --distribution-id E19FEOYHE02U7G --paths "/*"

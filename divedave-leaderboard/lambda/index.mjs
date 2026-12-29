@@ -1,0 +1,201 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import {
+  DeleteCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+} from "@aws-sdk/lib-dynamodb";
+import { BLOCKED_NAMES } from "./blocklist.mjs";
+
+const TABLE = process.env.TABLE_NAME;
+const SECRET = process.env.LEADERBOARD_SECRET;
+const TOP_N = 10;
+const NAME_PATTERN = /^[A-Za-z0-9 _.-]{1,10}$/;
+const MAX_STREAK = 500;
+// 3 judges × 10 points is the hard per-dive maximum in DiveScorer.
+const MAX_SCORE_PER_DIVE = 30;
+const TS_SKEW_SECONDS = 300;
+const RATE_LIMIT_PER_HOUR = 10;
+const PLATFORMS = ["web", "ios"];
+
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const page = readFileSync(new URL("./page.html", import.meta.url), "utf8");
+const STATIC_FILES = Object.fromEntries(
+  Object.entries({
+    "/font.woff2": { file: "DrawvidHandwriting.woff2", type: "font/woff2" },
+    "/font.ttf": { file: "DrawvidHandwriting.ttf", type: "font/ttf" },
+    "/favicon.ico": { file: "daveicon.ico", type: "image/x-icon" },
+    "/cover.png": { file: "cover.png", type: "image/png" },
+    "/clouds.png": { file: "clouds.png", type: "image/png" },
+    "/bird.png": { file: "bird.png", type: "image/png" },
+  }).map(([route, { file, type }]) => [
+    route,
+    { type, body: readFileSync(new URL(`./${file}`, import.meta.url)).toString("base64") },
+  ]),
+);
+
+export async function handler(event) {
+  const rawMethod = event.requestContext.http.method;
+  const method = rawMethod === "HEAD" ? "GET" : rawMethod;
+  const path = event.rawPath.replace(/\/+$/, "") || "/";
+  if (method === "GET" && path === "/") {
+    return {
+      statusCode: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: page,
+    };
+  }
+  const staticFile = STATIC_FILES[path];
+  if (method === "GET" && staticFile) {
+    return {
+      statusCode: 200,
+      headers: { "content-type": staticFile.type, "cache-control": "public, max-age=86400" },
+      body: staticFile.body,
+      isBase64Encoded: true,
+    };
+  }
+  if (method === "GET" && path === "/top") {
+    return json(200, await topLists());
+  }
+  if (method === "POST" && path === "/score") {
+    return submitScore(event);
+  }
+  return json(404, { ok: false, error: "not_found" });
+}
+
+function json(statusCode, body) {
+  return {
+    statusCode,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  };
+}
+
+async function topLists() {
+  const [web, ios] = await Promise.all(PLATFORMS.map(topFor));
+  return { web, ios };
+}
+
+async function topFor(platform) {
+  const result = await ddb.send(
+    new QueryCommand({
+      TableName: TABLE,
+      KeyConditionExpression: "pk = :platform",
+      ExpressionAttributeValues: { ":platform": platform },
+      ScanIndexForward: false,
+      Limit: TOP_N,
+    }),
+  );
+  return result.Items.map(({ name, score, ts }) => ({ name, score, ts }));
+}
+
+async function submitScore(event) {
+  let body;
+  try {
+    body = JSON.parse(
+      event.isBase64Encoded
+        ? Buffer.from(event.body, "base64").toString()
+        : event.body,
+    );
+  } catch {
+    return json(400, { ok: false, error: "bad_json" });
+  }
+  const { platform, name, score, streak, ts, sig } = body ?? {};
+
+  if (!PLATFORMS.includes(platform)) {
+    return json(400, { ok: false, error: "bad_platform" });
+  }
+  if (typeof name !== "string" || !NAME_PATTERN.test(name) || isBlockedName(name)) {
+    return json(400, { ok: false, error: "bad_name" });
+  }
+  if (!Number.isInteger(streak) || streak < 1 || streak > MAX_STREAK) {
+    return json(400, { ok: false, error: "bad_streak" });
+  }
+  if (!Number.isInteger(score) || score < 1 || score > streak * MAX_SCORE_PER_DIVE) {
+    return json(400, { ok: false, error: "bad_score" });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isInteger(ts) || Math.abs(now - ts) > TS_SKEW_SECONDS) {
+    return json(400, { ok: false, error: "bad_timestamp" });
+  }
+  const expected = createHash("sha256")
+    .update(`${platform}|${name}|${score}|${streak}|${ts}|${SECRET}`)
+    .digest("hex");
+  if (sig !== expected) {
+    return json(403, { ok: false, error: "bad_signature" });
+  }
+
+  const ip = event.requestContext.http.sourceIp;
+  if (!(await underRateLimit(ip, now))) {
+    return json(429, { ok: false, error: "rate_limited" });
+  }
+
+  const top = await topFor(platform);
+  if (top.length >= TOP_N && score <= top[top.length - 1].score) {
+    return json(200, { ok: false, error: "below_top_10" });
+  }
+
+  const sk = [
+    String(score).padStart(6, "0"),
+    Date.now(),
+    Math.random().toString(16).slice(2, 6),
+  ].join("#");
+  await ddb.send(
+    new PutCommand({
+      TableName: TABLE,
+      Item: { pk: platform, sk, name, score, ts: now },
+    }),
+  );
+
+  const fresh = await ddb.send(
+    new QueryCommand({
+      TableName: TABLE,
+      KeyConditionExpression: "pk = :platform",
+      ExpressionAttributeValues: { ":platform": platform },
+      ScanIndexForward: false,
+      Limit: TOP_N * 2,
+    }),
+  );
+  await Promise.all(
+    fresh.Items.slice(TOP_N).map((item) =>
+      ddb.send(
+        new DeleteCommand({ TableName: TABLE, Key: { pk: item.pk, sk: item.sk } }),
+      ),
+    ),
+  );
+  const rank = fresh.Items.findIndex((item) => item.sk === sk) + 1;
+  return json(200, { ok: true, rank });
+}
+
+function isBlockedName(name) {
+  const flattened = name.toLowerCase().replace(/[^a-z]/g, "");
+  return BLOCKED_NAMES.some((word) => flattened.includes(word));
+}
+
+async function underRateLimit(ip, now) {
+  const key = { pk: `rl#${ip}`, sk: "rl" };
+  const existing = (await ddb.send(new GetCommand({ TableName: TABLE, Key: key })))
+    .Item;
+  if (!existing || existing.expires <= now) {
+    await ddb.send(
+      new PutCommand({
+        TableName: TABLE,
+        Item: { ...key, count: 1, expires: now + 3600 },
+      }),
+    );
+    return true;
+  }
+  if (existing.count >= RATE_LIMIT_PER_HOUR) {
+    return false;
+  }
+  await ddb.send(
+    new PutCommand({
+      TableName: TABLE,
+      Item: { ...existing, count: existing.count + 1 },
+    }),
+  );
+  return true;
+}

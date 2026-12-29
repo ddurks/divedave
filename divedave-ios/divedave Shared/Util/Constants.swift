@@ -46,6 +46,16 @@ enum Game {
     static let ufoParallax: CGFloat = 1.0
 
     static let highScoreKey = "highScore"
+
+    // Empty URL disables all leaderboard features (safe pre-deploy state).
+    // Populated by divedave-leaderboard/deploy.sh output — no trailing slash.
+    static let leaderboardURL = "https://divedave-leaderboard.drawvid.com"
+    static let leaderboardTopN = 10
+    static let leaderboardNameMax = 10
+    // Request-signing secret (mirrors divedave-leaderboard/deploy.sh). Deters
+    // drive-by forged submissions only — the web bundle is public, so this is
+    // obscurity, not security.
+    static let leaderboardSecret = "98b13b72c3f9ecf7a7c5ea69b9fdf7b1"
     // === End shared block. ===
 
     // SpriteKit-specific: applied by SKPhysicsWorld (≈150 pt/m, variable-substep

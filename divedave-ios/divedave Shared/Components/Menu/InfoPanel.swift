@@ -12,6 +12,7 @@ final class InfoPanel {
     private var tryAgain: SKLabelNode
     private var scene: SKScene
     private let scoreSpacing: CGFloat
+    private let maxLineWidth: CGFloat = 760
 
     init(scene: SKScene, depth: CGFloat) {
         self.scene = scene
@@ -60,7 +61,8 @@ final class InfoPanel {
 
     func display(result: String, strings: [String], frame: Int, scores: [Int]?) {
         var height = GameState.shared.metrics.height / 2 + 5
-        let resultColor: SKColor = (result == "FAILED DIVE" || result == "GAME OVER") ? Game.customRed : Game.customGreen
+        let failedResult = result == "FAILED DIVE" || result == "GAME OVER" || result == "STREAK OVER"
+        let resultColor: SKColor = failedResult ? Game.customRed : Game.customGreen
         tryAgain.fontColor = resultColor
         let resultLabel = SKLabelNode(fontNamed: "DrawvidHand-Regular")
         resultLabel.text = result
@@ -72,11 +74,12 @@ final class InfoPanel {
 
         let lineSpacing: CGFloat = 75
         for string in strings {
-            let color = (string.contains("rotations") && (result == "FAILED DIVE" || result == "GAME OVER")) ? SKColor.red : SKColor.black
+            let color = (string.contains("rotations") && failedResult) ? SKColor.red : SKColor.black
             let stringLabel = SKLabelNode(fontNamed: "DrawvidHand-Regular")
             stringLabel.text = string
             stringLabel.fontSize = 80
             stringLabel.fontColor = color
+            stringLabel.setScale(min(1, maxLineWidth / stringLabel.frame.width))
             stringLabel.position = CGPoint(x: GameState.shared.metrics.width / 2, y: height)
             stringLabel.zPosition = baseDepth + 1
             scene.addChild(stringLabel)
@@ -111,8 +114,8 @@ final class InfoPanel {
 
         tryAgain.position = CGPoint(x: GameState.shared.metrics.width / 2, y: 100)
 
-        if scores != nil {
-            let signs = [score1, score2, score3]
+        if let scores = scores {
+            let signs = scores.isEmpty ? [] : [score1, score2, score3]
             let signBaseScale = score1.xScale
 
             for sign in signs {
@@ -147,16 +150,7 @@ final class InfoPanel {
             }
             seq.append(SKAction.wait(forDuration: 0.4))
             seq.append(SKAction.run { [weak self] in
-                guard let self = self else { return }
-                self.tryAgain.isHidden = false
-                let blink = SKAction.repeatForever(SKAction.sequence([
-                    SKAction.fadeAlpha(to: 0.2, duration: 0.5),
-                    SKAction.fadeAlpha(to: 1.0, duration: 0.5)
-                ]))
-                self.tryAgain.run(SKAction.sequence([
-                    SKAction.fadeIn(withDuration: 0.2),
-                    blink
-                ]), withKey: "blink")
+                self?.revealTryAgain()
             })
             scene.run(SKAction.sequence(seq))
         } else {
@@ -165,6 +159,19 @@ final class InfoPanel {
             score3.isHidden = true
             tryAgain.isHidden = true
         }
+    }
+
+    func revealTryAgain() {
+        tryAgain.alpha = 0
+        tryAgain.isHidden = false
+        let blink = SKAction.repeatForever(SKAction.sequence([
+            SKAction.fadeAlpha(to: 0.2, duration: 0.5),
+            SKAction.fadeAlpha(to: 1.0, duration: 0.5)
+        ]))
+        tryAgain.run(SKAction.sequence([
+            SKAction.fadeIn(withDuration: 0.2),
+            blink
+        ]), withKey: "blink")
     }
 
     func close() {

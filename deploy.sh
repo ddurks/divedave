@@ -14,10 +14,12 @@ BUCKET="divedave.drawvid.com"
 DISTRIBUTION_ID="E19FEOYHE02U7G"
 REGION="us-east-1"
 
-# Source = the divedave-web directory next to this script; its CONTENTS land at
-# the bucket root (so index.html, src/, assets/ are served from the site root).
+# Source = a versioned copy of the divedave-web directory next to this script;
+# its CONTENTS land at the bucket root (so index.html, src/, assets/ are served
+# from the site root).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="$SCRIPT_DIR/divedave-web"
+SRC="$(mktemp -d)/web"
+"$SCRIPT_DIR/tools/build-web.sh" "$SRC" "$(date +%Y%m%d%H%M%S)"
 
 echo "Syncing assets (long cache) from $SRC ..."
 aws s3 sync "$SRC" "s3://$BUCKET" \

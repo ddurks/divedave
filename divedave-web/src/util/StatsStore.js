@@ -1,5 +1,7 @@
 import { HIGH_SCORE_KEY } from "./Constants.js";
 
+const PLAYER_NAME_KEY = "playerName";
+
 function createCookie(name, value, days) {
   let expires = "";
   if (days) {
@@ -29,5 +31,14 @@ export const StatsStore = {
 
   saveHighScore(value) {
     createCookie(HIGH_SCORE_KEY, value, 400);
+  },
+
+  loadPlayerName() {
+    const raw = readCookie(PLAYER_NAME_KEY);
+    return raw ? decodeURIComponent(raw) : "";
+  },
+
+  savePlayerName(value) {
+    createCookie(PLAYER_NAME_KEY, encodeURIComponent(value), 400);
   },
 };

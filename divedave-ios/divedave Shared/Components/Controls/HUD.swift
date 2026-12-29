@@ -9,6 +9,7 @@ final class HUD {
     var onMenuPressed: ((() -> Void)?)
     var sign: SKSpriteNode!
     var goalLabel: SKLabelNode!
+    var goalShadowLabel: SKLabelNode!
     var runningStreakLabel: SKLabelNode!
     var runningScoreLabel: SKLabelNode!
     var highScoreLabel: SKLabelNode!
@@ -51,6 +52,14 @@ final class HUD {
         goalLabel.position = CGPoint(x: (4*sceneSize.width/2)/5, y: (4*sceneSize.height/2)/5)
         goalLabel.horizontalAlignmentMode = .right
         goalLabel.zPosition = 20
+        goalShadowLabel = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        goalShadowLabel.text = goalLabel.text
+        goalShadowLabel.fontSize = 65 * hudScale
+        goalShadowLabel.fontColor = .black
+        goalShadowLabel.horizontalAlignmentMode = .right
+        goalShadowLabel.position = CGPoint(x: 5 * hudScale, y: -5 * hudScale)
+        goalShadowLabel.zPosition = -1
+        goalLabel.addChild(goalShadowLabel)
         camera.addChild(goalLabel)
 
         // iOS uses the tall "sign-xl" (256×512: board + a long downward post).
@@ -132,6 +141,7 @@ final class HUD {
 
     func setGoalFlips(flips: Double) {
         goalLabel.text = "GOAL: \(flips) " + (flips < 1.5 ? "FLIP" : "FLIPS")
+        goalShadowLabel.text = goalLabel.text
     }
 
     func setVisible(_ visible: Bool) {
