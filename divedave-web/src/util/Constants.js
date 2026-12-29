@@ -12,9 +12,13 @@ export const DAVE_SPEED = 352;
 export const JUMP_VELOCITY = 704;
 export const MAX_BOOST = 352;
 export const DRAG = 0.94;
+// The frame rate DRAG was tuned at: velocity.x keeps that fraction every 1/60 s.
+export const DRAG_FPS = 60;
 
 export const MIN_SPIN_VELOCITY = 100;
 export const MAX_SPIN_VELOCITY = 550;
+export const SPIN_UP_RATE = 300;
+export const SPIN_UP_RATE_NEAR_MAX = 60;
 
 export const BOOST_PERFECT_MS = 90;
 export const BOOST_GOOD_MS = 175;

@@ -16,6 +16,7 @@ These are byte-for-byte identical (no unit conversion):
 |---|---|---|
 | Boost timing windows | `Constants.{js,swift}` | 90 / 175 / 265 ms (perfect / good / ok) |
 | Spin velocity range | `Constants.{js,swift}` | 100°/s to 550°/s (Swift stores radians; web stores degrees) |
+| Spin-up rate | `Constants.{js,swift}` | 300°/s² up to 350°/s, then 60°/s² (Swift stores radians) |
 | Cloud/bird counts | `Constants.{js,swift}` | 5–12 clouds, 0–3 birds |
 | Reference world | `Constants.{js,swift}` | 1250 units wide; reference height 1500 |
 | Launch / walk / boost velocities | `Constants.{js,swift}` | jump `704`, speed `352`, max boost `352` — both engines set velocity directly |
@@ -23,7 +24,7 @@ These are byte-for-byte identical (no unit conversion):
 | Dive scoring algorithm | `DiveScorer.{js,swift}` | Same emotion-frame buckets, same score tiers, same tuck penalty |
 | Emotion frame bands | `DiveScorer.chooseEmotionFrame` | Same angle thresholds: 10°, 25°, 45°, 70° (and their reflections) |
 | Failure threshold | `DiveScorer` | `abs(rotations - goal) >= 0.25` |
-| Linear damping | `Constants.{js,swift}` (`DRAG`/`drag`) | `0.94` per-frame velocity multiplier |
+| Linear damping | `Constants.{js,swift}` (`DRAG`/`drag`) | `0.94` velocity multiplier per 1/60 s (scaled by frame time) |
 | Angular drag | `RotationTracker` | 150°/s² (web `ANGULAR_DRAG = 150`; iOS `linearAngularDrag = 2.618` rad/s²) |
 | Goal-flip estimate | `DiveScorer.goalHalfFlips` | dive height (m) → half-flips, same heuristic curve |
 

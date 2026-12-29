@@ -4,10 +4,13 @@ import {
   DAVE_SPAWN_Y,
   DAVE_SPEED,
   DRAG,
+  DRAG_FPS,
   JUMP_VELOCITY,
   MAX_BOOST,
   MAX_SPIN_VELOCITY,
   MIN_SPIN_VELOCITY,
+  SPIN_UP_RATE,
+  SPIN_UP_RATE_NEAR_MAX,
   WIDTH,
 } from "../../util/Constants.js";
 import { diff } from "../../util/Utilities.js";
@@ -155,7 +158,7 @@ export class DavePlayer {
     if (anim) this.springboard.anims.play(anim, true);
   }
 
-  applyTuck() {
+  applyTuck(delta) {
     if (this.state !== DaveState.Airborne && this.state !== DaveState.Diving) {
       return;
     }
@@ -166,11 +169,17 @@ export class DavePlayer {
         this.transition(DaveState.Diving);
       }
     }
-    if (this.currentVelocity < MAX_SPIN_VELOCITY - 200) {
-      this.currentVelocity += 5;
-    } else if (this.currentVelocity < MAX_SPIN_VELOCITY) {
-      this.currentVelocity += 1;
-    }
+    const seconds = delta / 1000;
+    const secondsToSlowdown =
+      (MAX_SPIN_VELOCITY - 200 - this.currentVelocity) / SPIN_UP_RATE;
+    const fastSeconds = Math.min(seconds, Math.max(0, secondsToSlowdown));
+    const slowSeconds = seconds - fastSeconds;
+    this.currentVelocity = Math.min(
+      MAX_SPIN_VELOCITY,
+      this.currentVelocity +
+        SPIN_UP_RATE * fastSeconds +
+        SPIN_UP_RATE_NEAR_MAX * slowSeconds,
+    );
     this.sprite.body.setAngularVelocity(this.currentVelocity);
   }
 
@@ -187,8 +196,8 @@ export class DavePlayer {
     if (!this.landedAt) this.landedAt = Date.now();
   }
 
-  applyDamping() {
-    this.sprite.body.velocity.x *= DRAG;
+  applyDamping(delta) {
+    this.sprite.body.velocity.x *= DRAG ** ((delta / 1000) * DRAG_FPS);
   }
 
   calculateBoost() {

@@ -175,9 +175,9 @@ final class DavePlayer {
         return (end - start) * 1000
     }
 
-    func applyDamping() {
+    func applyDamping(deltaTime: TimeInterval) {
         guard let body = dave.physicsBody else { return }
-        let newVelocityX = body.velocity.dx * Game.drag
+        let newVelocityX = body.velocity.dx * pow(Game.drag, CGFloat(deltaTime) * Game.dragFPS)
         body.velocity = CGVector(dx: newVelocityX, dy: body.velocity.dy)
     }
 
