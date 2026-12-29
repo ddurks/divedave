@@ -4,6 +4,7 @@
 # version. Scripts are served with a year-long immutable cache, so a release
 # only reaches returning players if each module's URL changes. All modules get
 # the same tag: mixed tags would load GameState twice, as separate singletons.
+# CloudFront keys its cache on ?v= through the divedave-script-version policy.
 #
 # Usage: tools/build-web.sh <new-output-dir> <version>
 set -euo pipefail

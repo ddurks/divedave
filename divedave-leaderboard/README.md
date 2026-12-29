@@ -58,7 +58,7 @@ https://<id>.lambda-url.us-east-1.on.aws
 `sig = sha256("<platform>|<name>|<score>|<streak>|<ts>|<secret>")` (hex).
 
 Responses: `{ "ok": true, "rank": 3 }`, or `{ "ok": false, "error": "..." }`
-with errors `bad_json | bad_platform | bad_name | bad_streak | bad_score |
+with errors `bad_json | bad_platform | bad_name | blocked_name | bad_streak | bad_score |
 bad_timestamp | bad_signature | rate_limited | below_top_10 | not_found`.
 
 ## Anti-cheat guards (proportionate, not bulletproof)
@@ -69,10 +69,15 @@ bad_timestamp | bad_signature | rate_limited | below_top_10 | not_found`.
 3. Request signing with a shared secret + a ±5-minute timestamp window
    (blocks replay and drive-by `curl`). The secret ships in the public web
    bundle, so this is a deterrent, not real auth.
-4. Per-IP rate limit: 10 submissions/hour, tracked in DynamoDB.
+4. Per-IP rate limit: 10 submissions/hour, tracked in DynamoDB. The IP is
+   the `x-viewer-ip` header set by the CloudFront function `viewer-ip.js`; a
+   request straight to the function URL can fake it.
 5. Reserved Lambda concurrency of 10 caps worst-case throughput and cost
    (kept above one page view's ~7 parallel requests; CloudFront edge-caches
    the static assets so most never reach Lambda).
+
+Names are checked by `lambda/blocklist.mjs`: the `obscenity` npm package plus our
+own words and disguised-spelling check.
 
 Junk that slips through is deleted by hand in the DynamoDB console (table
 `divedave-leaderboard`, partition `web` or `ios`). If the secret leaks into
@@ -86,7 +91,7 @@ files, redeploy all three.
 ```
 
 Idempotent: creates the table, role, function, and function URL on first run;
-re-runs just update the code. Needs AWS CLI ≥ 2.28 (Oct 2025): function URLs
+re-runs just update the code. Needs npm and AWS CLI ≥ 2.28 (Oct 2025): function URLs
 now require a second resource-policy statement (`lambda:InvokeFunction`
 scoped via `--invoked-via-function-url`) or every request 403s.
 
@@ -103,7 +108,8 @@ which fronts the raw function URL as its origin. It reuses the existing
 `*.drawvid.com` ACM cert, caching disabled, managed origin-request policy
 `AllViewerExceptHostHeader` (forwards `Origin`, so the function URL's CORS
 config still governs browser access). Created one-off via CLI 2026-07-22 —
-not managed by `deploy.sh`.
+not managed by `deploy.sh`. The same goes for its viewer-request function
+`divedave-viewer-ip` (source: `viewer-ip.js`).
 
 If the function URL is ever deleted/recreated (its random hostname changes),
 update the distribution's origin domain; the games never need to change.
@@ -138,5 +144,6 @@ open "$URL/"
   qualification check at the end of the run uses fresh data.
 - On a failed challenge dive, if the run's score beats the cached top-10
   floor for the platform, prompt for a name (prefilled from the last one
-  used; skippable). Submit fire-and-forget; network failures are silent.
+  used; skippable). A blocked name re-opens the prompt with "TRY ANOTHER
+  NAME"; any other failed submit shows "score not saved".
 - Arcade runs never submit — the leaderboard is challenge scores only.

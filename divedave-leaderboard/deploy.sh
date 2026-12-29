@@ -5,7 +5,7 @@
 # usual update path only re-zips and updates the function code.
 #
 # Prereqs: AWS CLI v2 configured with credentials allowed to manage
-#   dynamodb, iam, lambda, and logs in the account.
+#   dynamodb, iam, lambda, and logs in the account; npm.
 #
 # Usage: ./deploy.sh   (run from anywhere; paths resolve relative to this script)
 set -euo pipefail
@@ -65,6 +65,9 @@ aws iam put-role-policy --role-name "$NAME" --policy-name dynamo --policy-docume
     "Resource": "arn:aws:dynamodb:'"$REGION"':'"$ACCOUNT_ID"':table/'"$NAME"'"
   }]
 }'
+
+echo "Installing lambda dependencies ..."
+(cd lambda && npm install --omit=dev --ignore-scripts --no-audit --no-fund)
 
 echo "Zipping lambda ..."
 rm -f function.zip

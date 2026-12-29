@@ -8,7 +8,7 @@ import {
   PutCommand,
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
-import { BLOCKED_NAMES } from "./blocklist.mjs";
+import { isBlockedName } from "./blocklist.mjs";
 
 const TABLE = process.env.TABLE_NAME;
 const SECRET = process.env.LEADERBOARD_SECRET;
@@ -108,8 +108,11 @@ async function submitScore(event) {
   if (!PLATFORMS.includes(platform)) {
     return json(400, { ok: false, error: "bad_platform" });
   }
-  if (typeof name !== "string" || !NAME_PATTERN.test(name) || isBlockedName(name)) {
+  if (typeof name !== "string" || !NAME_PATTERN.test(name)) {
     return json(400, { ok: false, error: "bad_name" });
+  }
+  if (isBlockedName(name)) {
+    return json(200, { ok: false, error: "blocked_name" });
   }
   if (!Number.isInteger(streak) || streak < 1 || streak > MAX_STREAK) {
     return json(400, { ok: false, error: "bad_streak" });
@@ -128,8 +131,7 @@ async function submitScore(event) {
     return json(403, { ok: false, error: "bad_signature" });
   }
 
-  const ip = event.requestContext.http.sourceIp;
-  if (!(await underRateLimit(ip, now))) {
+  if (!(await underRateLimit(viewerIp(event), now))) {
     return json(429, { ok: false, error: "rate_limited" });
   }
 
@@ -170,9 +172,10 @@ async function submitScore(event) {
   return json(200, { ok: true, rank });
 }
 
-function isBlockedName(name) {
-  const flattened = name.toLowerCase().replace(/[^a-z]/g, "");
-  return BLOCKED_NAMES.some((word) => flattened.includes(word));
+// Behind CloudFront, sourceIp is an edge server shared by many players, and
+// x-forwarded-for can be faked. viewer-ip.js overwrites x-viewer-ip at the edge.
+function viewerIp(event) {
+  return event.headers["x-viewer-ip"] ?? event.requestContext.http.sourceIp;
 }
 
 async function underRateLimit(ip, now) {
