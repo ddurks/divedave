@@ -530,9 +530,9 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
             diveComplete = true
                 splash.position = CGPoint(x: dave.position.x, y: waterLevel + 100)
                 splash.isHidden = false
-                splash.playAnimation(name: "splash") {
-                    self.splash.isHidden = true
-                    self.splash.clearCurrentAnimation()
+                splash.playAnimation(name: "splash") { [weak self] in
+                    self?.splash.isHidden = true
+                    self?.splash.clearCurrentAnimation()
                 }
                 cameraController.shake(intensity: 14, duration: 0.3)
 
