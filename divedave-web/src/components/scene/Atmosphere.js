@@ -22,6 +22,9 @@ import { getRandomInt } from "../../util/Utilities.js";
 const ON_SCREEN_SEGMENT = 1000;
 // Clears half of the largest cloud (256 × 1.5 / 2) plus the camera shake.
 const OFFSCREEN_MARGIN = 210;
+// Looser than OFFSCREEN_MARGIN, which also sets where items spawn: the largest
+// cloud (192) plus a heavy shake on a tall phone (~45) passes 210.
+const CULL_MARGIN = 250;
 
 const Motion = {
   Stationary: "stationary",
@@ -197,7 +200,10 @@ export class Atmosphere {
           entity.sprite.x += entity.vx * dt;
           this.recycleHorizontal(layer, entity);
         }
-        entity.sprite.y = cameraY + (entity.levelY - cameraY) * layer.parallax;
+        const offsetY = (entity.levelY - cameraY) * layer.parallax;
+        entity.sprite.y = cameraY + offsetY;
+        entity.sprite.visible =
+          Math.abs(offsetY) < viewHeight / 2 + CULL_MARGIN;
       }
     }
   }

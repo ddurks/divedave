@@ -35,6 +35,7 @@ import {
   ShakeStrength,
 } from "../components/scene/CameraController.js";
 import { DavePlayer, DaveState } from "../components/scene/DavePlayer.js";
+import { RecycledColumn } from "../components/scene/RecycledColumn.js";
 import {
   BoostTiming,
   DiveResult,
@@ -251,13 +252,13 @@ export class DiveScene extends Phaser.Scene {
     this.physics.world.setBounds(0, 0, WIDTH, this.sceneHeight);
     this.add.image(WIDTH / 2, this.sceneHeight - 250, "landscape").setDepth(2);
     this.add.image(205, PLATFORM_TOP_Y, "platformtop").setDepth(10);
-    for (
-      let i = PLATFORM_SECTION_START_Y;
-      i < this.sceneHeight - 200;
-      i += 100
-    ) {
-      this.add.image(205, i, "platformsection").setDepth(12);
-    }
+    this.platformSections = new RecycledColumn(
+      PLATFORM_SECTION_START_Y,
+      this.sceneHeight - 200,
+      100,
+      () => this.add.image(205, 0, "platformsection").setDepth(12),
+      (section, y) => section.setY(y),
+    );
     this.add.image(205, this.sceneHeight - 200, "platformbase").setDepth(13);
 
     // Atmosphere/sky bands keyed to the same altitudes as iOS: planes from
@@ -289,26 +290,27 @@ export class DiveScene extends Phaser.Scene {
 
     GameState.waterLevel = this.sceneHeight - 100;
     // Height markers: a "- Nm" label every whole metre (200 units) and a "-"
-    // tick every 0.1 m (20 units). Step by the tick spacing instead of scanning
-    // every pixel — a 100 m dive spans 20k units, and the old per-pixel scan was
-    // a visible hitch on scene.restart(). Placement is unchanged: a marker sits
-    // at world-y = waterLevel − heightFromWater.
+    // tick every 0.1 m (20 units), at world-y = waterLevel − heightFromWater.
     const topHeightFromWater = GameState.waterLevel - PLATFORM_TOP_Y - 1;
-    for (
-      let heightFromWater = topHeightFromWater - (topHeightFromWater % 20);
-      heightFromWater > 0;
-      heightFromWater -= 20
-    ) {
-      const currHeight = heightFromWater / 2 / 100;
-      let labelColor = "drawvid-handwriting-red";
-      if (currHeight < 25) labelColor = "drawvid-handwriting-yellow";
-      if (currHeight < 10) labelColor = "drawvid-handwriting-green";
-      const text = heightFromWater % 200 === 0 ? "- " + currHeight + "m" : "-";
-      this.add
-        .bitmapText(WIDTH - 250, GameState.waterLevel - heightFromWater, labelColor, text, 64)
-        .setDepth(14)
-        .setActive(false);
-    }
+    this.heightMarkers = new RecycledColumn(
+      GameState.waterLevel - topHeightFromWater + (topHeightFromWater % 20),
+      GameState.waterLevel,
+      20,
+      () =>
+        this.add
+          .bitmapText(WIDTH - 250, 0, "drawvid-handwriting-red", "-", 64)
+          .setDepth(14)
+          .setActive(false),
+      (marker, y) => {
+        const heightFromWater = GameState.waterLevel - y;
+        const currHeight = heightFromWater / 2 / 100;
+        let labelColor = "drawvid-handwriting-red";
+        if (currHeight < 25) labelColor = "drawvid-handwriting-yellow";
+        if (currHeight < 10) labelColor = "drawvid-handwriting-green";
+        const text = heightFromWater % 200 === 0 ? "- " + currHeight + "m" : "-";
+        marker.setY(y).setFont(labelColor).setText(text);
+      },
+    );
 
     // Springboard must exist before registerAnimations() so the bounce
     // animations can resolve the sprite key.
@@ -544,7 +546,10 @@ export class DiveScene extends Phaser.Scene {
     this.physics.world.collide(this.player.sprite, [GameState.springboard]);
     this.updateSkyColor();
     const cam = this.cameras.main;
-    this.atmosphere.update(this.cameraScrollForFrame(cam), cam.height, delta);
+    const scrollY = this.cameraScrollForFrame(cam);
+    this.atmosphere.update(scrollY, cam.height, delta);
+    this.platformSections.update(scrollY);
+    this.heightMarkers.update(scrollY);
     this.playerHandler();
     this.updateGettingOut(delta);
   }
