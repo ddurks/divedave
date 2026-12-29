@@ -10,6 +10,7 @@ final class HUD {
     var sign: SKSpriteNode!
     var goalLabel: SKLabelNode!
     var goalShadowLabel: SKLabelNode!
+    private let goalMaxWidth: CGFloat
     var runningStreakLabel: SKLabelNode!
     var runningScoreLabel: SKLabelNode!
     var highScoreLabel: SKLabelNode!
@@ -21,6 +22,11 @@ final class HUD {
         // Phones keep their tuned look (hudScale == 1, isWideViewport == false).
         let isWideViewport = GameState.shared.metrics.isWideViewport
         let hudScale = GameState.shared.metrics.hudScale
+        let signScale: CGFloat = 1.5 * hudScale
+        let signOffscreenTuck: CGFloat = 3
+        let goalMargin: CGFloat = 35
+        goalMaxWidth = sceneSize.width - (256 * signScale - signOffscreenTuck) - 2 * goalMargin
+
         let buttonScale: CGFloat = 0.65 * hudScale
         let jumpButtonY = -sceneSize.height * (isWideViewport ? 0.40 : 0.425)
 
@@ -48,16 +54,15 @@ final class HUD {
         goalLabel = SKLabelNode(text: "GOAL:")
         goalLabel.fontName = "DrawvidHand-Regular"
         goalLabel.fontColor = SKColor(red: 0/255, green: 128/255, blue: 0/255, alpha: 1.0)
-        goalLabel.fontSize = 65 * hudScale
-        goalLabel.position = CGPoint(x: (4*sceneSize.width/2)/5, y: (4*sceneSize.height/2)/5)
+        goalLabel.position = CGPoint(x: sceneSize.width / 2 - goalMargin, y: (4*sceneSize.height/2)/5 + 50 * hudScale)
         goalLabel.horizontalAlignmentMode = .right
+        goalLabel.verticalAlignmentMode = .top
         goalLabel.zPosition = 20
         goalShadowLabel = SKLabelNode(fontNamed: "DrawvidHand-Regular")
         goalShadowLabel.text = goalLabel.text
-        goalShadowLabel.fontSize = 65 * hudScale
         goalShadowLabel.fontColor = .black
         goalShadowLabel.horizontalAlignmentMode = .right
-        goalShadowLabel.position = CGPoint(x: 5 * hudScale, y: -5 * hudScale)
+        goalShadowLabel.verticalAlignmentMode = .top
         goalShadowLabel.zPosition = -1
         goalLabel.addChild(goalShadowLabel)
         camera.addChild(goalLabel)
@@ -67,10 +72,9 @@ final class HUD {
         // readable board drops below it — clear of the iOS clock. Shown at 1.5×
         // web's size (deliberate native bump); board, fonts, offsets and the menu
         // button all scale together via signScale.
-        let signScale: CGFloat = 1.5 * hudScale
         // Keep the board's left edge tucked ~3 units off-screen (web's look) as it
         // scales: half-board (128·signScale) minus 3, in camera-space (origin centre).
-        let hudX = 128 * signScale - 3 - sceneSize.width / 2
+        let hudX = 128 * signScale - signOffscreenTuck - sceneSize.width / 2
         let boardCenterY = sceneSize.height / 2 - 260
         // Board centre sits ~141·signScale below the sprite's centre in the frame.
         let boardOffsetInSprite: CGFloat = 141 * signScale
@@ -117,13 +121,15 @@ final class HUD {
         runningStreakLabel = createLabel(text: "streak: \(GameState.shared.streak)", fontSize: 30 * signScale, position: CGPoint(x: hudX, y: boardCenterY - 35 * signScale), zPosition: 4, fontColor: .black, align: .center)
         camera.addChild(runningStreakLabel)
 
-        highScoreLabel = createLabel(text: "NEW HIGH SCORE!", fontSize: 50, position: CGPoint(x: 0, y: sceneSize.height / 2 - 150), zPosition: 20, fontColor: Game.customGreen)
+        highScoreLabel = createLabel(text: "NEW HIGH SCORE!", fontSize: 50, position: .zero, zPosition: 20, fontColor: Game.customGreen)
         highScoreLabel.horizontalAlignmentMode = .center
+        highScoreLabel.verticalAlignmentMode = .top
         let highScoreShadow = SKLabelNode(fontNamed: "DrawvidHand-Regular")
         highScoreShadow.text = "NEW HIGH SCORE!"
         highScoreShadow.fontSize = 50
         highScoreShadow.fontColor = .black
         highScoreShadow.horizontalAlignmentMode = .center
+        highScoreShadow.verticalAlignmentMode = .top
         highScoreShadow.position = CGPoint(x: 4, y: -4)
         highScoreShadow.zPosition = -1
         highScoreLabel.addChild(highScoreShadow)
@@ -142,6 +148,15 @@ final class HUD {
     func setGoalFlips(flips: Double) {
         goalLabel.text = "GOAL: \(flips) " + (flips < 1.5 ? "FLIP" : "FLIPS")
         goalShadowLabel.text = goalLabel.text
+        fitGoalText()
+        highScoreLabel.position = CGPoint(x: goalLabel.frame.midX, y: goalLabel.frame.minY - 35)
+    }
+
+    private func fitGoalText() {
+        goalLabel.fontSize *= goalMaxWidth / goalLabel.frame.width
+        goalShadowLabel.fontSize = goalLabel.fontSize
+        let shadowOffset = goalLabel.fontSize / 13
+        goalShadowLabel.position = CGPoint(x: shadowOffset, y: -shadowOffset)
     }
 
     func setVisible(_ visible: Bool) {
