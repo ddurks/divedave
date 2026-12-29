@@ -37,12 +37,16 @@ final class RotationTracker {
         tuckCount += 1
     }
 
-    func incrementSpin() {
-        if currentVelocity < Game.maxSpinVelocity - (200.0 * .pi / 180.0) {
-            currentVelocity += 5.0 * .pi / 180.0
-        } else if currentVelocity < Game.maxSpinVelocity {
-            currentVelocity += 1.0 * .pi / 180.0
-        }
+    func incrementSpin(deltaTime: TimeInterval) {
+        let seconds = CGFloat(deltaTime)
+        let secondsToSlowdown =
+            (Game.maxSpinVelocity - (200.0 * .pi / 180.0) - currentVelocity) / Game.spinUpRate
+        let fastSeconds = min(seconds, max(0, secondsToSlowdown))
+        let slowSeconds = seconds - fastSeconds
+        currentVelocity = min(
+            Game.maxSpinVelocity,
+            currentVelocity + Game.spinUpRate * fastSeconds + Game.spinUpRateNearMax * slowSeconds
+        )
     }
 
     func applyAngularDrag(to body: SKPhysicsBody, currentTime: TimeInterval) {

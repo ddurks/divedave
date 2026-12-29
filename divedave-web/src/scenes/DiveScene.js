@@ -545,7 +545,7 @@ export class DiveScene extends Phaser.Scene {
     this.updateSkyColor();
     const cam = this.cameras.main;
     this.atmosphere.update(this.cameraScrollForFrame(cam), cam.height, delta);
-    this.playerHandler();
+    this.playerHandler(delta);
     this.updateGettingOut(delta);
   }
 
@@ -581,8 +581,8 @@ export class DiveScene extends Phaser.Scene {
     }
   }
 
-  playerHandler() {
-    this.player.applyDamping();
+  playerHandler(delta) {
+    this.player.applyDamping(delta);
     this.checkForReset();
     if (this.player.state === DaveState.Launching) return;
 
@@ -600,7 +600,7 @@ export class DiveScene extends Phaser.Scene {
       this.player.transition(DaveState.Airborne);
     }
 
-    this.playerInputHandler();
+    this.playerInputHandler(delta);
     this.player.updateFrame();
   }
 
@@ -1055,7 +1055,7 @@ export class DiveScene extends Phaser.Scene {
     }
   }
 
-  playerInputHandler() {
+  playerInputHandler(delta) {
     const controls = GameState.controls;
     const hud = this.hud;
     const player = this.player;
@@ -1095,7 +1095,7 @@ export class DiveScene extends Phaser.Scene {
 
     const flipDown = controls.r.isDown || hud.flipButton.isDown;
     if (flipDown) {
-      player.applyTuck();
+      player.applyTuck(delta);
     } else {
       player.releaseTuck();
     }

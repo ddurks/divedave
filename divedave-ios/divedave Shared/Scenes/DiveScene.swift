@@ -62,6 +62,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     private var heightLabelPool: [SKLabelNode] = []
     private let boardContact = BoardContact()
     private let rotationTracker = RotationTracker()
+    private var lastUpdateTime: TimeInterval = 0
     private var poolLadder: SKSpriteNode!
     private var landscapeHeight: CGFloat = 0
     private var goState: GetOutState = .idle
@@ -461,19 +462,19 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     }
 
 
-    func playerHandler(currentTime: TimeInterval) {
+    func playerHandler(currentTime: TimeInterval, deltaTime: TimeInterval) {
         guard davePlayer != nil else { return }
 
-        davePlayer.applyDamping()
+        davePlayer.applyDamping(deltaTime: deltaTime)
         checkForReset()
         if davePlayer.state != .launching {
-            playerMobileMovementHandler()
+            playerMobileMovementHandler(deltaTime: deltaTime)
             davePlayer.updateFrame(tucked: rotationTracker.tucked, currentTime: currentTime)
         }
     }
 
 
-    func playerMobileMovementHandler() {
+    func playerMobileMovementHandler(deltaTime: TimeInterval) {
         if !diveComplete {
             // Jump stays enabled through .airborne so the early-release buffer
             // in handleLanded has a visually-tappable target.
@@ -507,7 +508,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         case .airborne, .diving:
             if hud?.flipButton.isDown == true {
                 if rotationTracker.tucked {
-                    rotationTracker.incrementSpin()
+                    rotationTracker.incrementSpin(deltaTime: deltaTime)
                 } else {
                     rotationTracker.beginTuck()
                     if davePlayer.state == .airborne {
@@ -813,7 +814,10 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     }
 
     override func update(_ currentTime: TimeInterval) {
-        playerHandler(currentTime: currentTime)
+        if lastUpdateTime == 0 { lastUpdateTime = currentTime }
+        let deltaTime = min(currentTime - lastUpdateTime, Game.maxFrameDuration)
+        lastUpdateTime = currentTime
+        playerHandler(currentTime: currentTime, deltaTime: deltaTime)
         applyPhaserStyleAngularDrag(currentTime: currentTime)
         updateGettingOut(currentTime: currentTime)
         updateBoardCollisionGuard()

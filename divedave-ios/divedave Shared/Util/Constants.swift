@@ -25,9 +25,13 @@ enum Game {
     static let jumpVelocity: CGFloat = 704
     static let maxBoost: CGFloat = 352
     static let drag: CGFloat = 0.94
+    // The frame rate drag was tuned at: velocity.dx keeps that fraction every 1/60 s.
+    static let dragFPS: CGFloat = 60
 
     static let minSpinVelocity: CGFloat = 100.0 * .pi / 180.0
     static let maxSpinVelocity: CGFloat = 550.0 * .pi / 180.0
+    static let spinUpRate: CGFloat = 300.0 * .pi / 180.0
+    static let spinUpRateNearMax: CGFloat = 60.0 * .pi / 180.0
 
     static let boostPerfectMs: Double = 90
     static let boostGoodMs: Double = 175
@@ -78,6 +82,10 @@ enum Game {
 
     static let angularDrag: CGFloat = 0.9
     static let linearAngularDrag: CGFloat = 2.618
+
+    // Phaser never reports a frame longer than this (its 5 fps minimum), so a
+    // pause or stall can't spin Dave up further here than on web.
+    static let maxFrameDuration: TimeInterval = 0.2
 
     static let cloudMinSpeed: CGFloat = 8
     static let cloudMaxSpeed: CGFloat = 20
