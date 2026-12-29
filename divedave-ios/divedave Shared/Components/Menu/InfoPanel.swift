@@ -10,7 +10,7 @@ final class InfoPanel {
     private var score2: SKSpriteNode
     private var score3: SKSpriteNode
     private var tryAgain: SKLabelNode
-    private var scene: SKScene
+    private weak var scene: SKScene?
     private let scoreSpacing: CGFloat
     private let maxLineWidth: CGFloat = 760
 
@@ -60,6 +60,7 @@ final class InfoPanel {
     }
 
     func display(result: String, strings: [String], frame: Int, scores: [Int]?) {
+        guard let scene else { return }
         var height = GameState.shared.metrics.height / 2 + 5
         let failedResult = result == "FAILED DIVE" || result == "GAME OVER" || result == "STREAK OVER"
         let resultColor: SKColor = failedResult ? Game.customRed : Game.customGreen

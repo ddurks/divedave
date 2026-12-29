@@ -59,7 +59,7 @@ final class Atmosphere {
     // Clears half of the largest cloud (256 × 1.5 / 2) plus the camera shake.
     private static let offscreenMargin: CGFloat = 210
 
-    private let scene: SKScene
+    private weak var scene: SKScene?
     private let startY: CGFloat
     private let middleY: CGFloat
     private let endY: CGFloat
@@ -243,7 +243,7 @@ final class Atmosphere {
             node.zRotation = CGFloat.random(in: 0...(2 * .pi))
         }
 
-        scene.addChild(node)
+        scene?.addChild(node)
         entitiesByLayer[layerIndex].append(
             AtmosphereEntity(node: node, layerIndex: layerIndex, halfWidth: node.size.width / 2, altitude: altitude)
         )
@@ -273,7 +273,7 @@ final class Atmosphere {
     }
 
     func update() {
-        guard let cameraY = scene.camera?.position.y else { return }
+        guard let cameraY = scene?.camera?.position.y else { return }
         for (layerIndex, layer) in layers.enumerated() {
             for entity in entitiesByLayer[layerIndex] {
                 recycle(entity: entity, layer: layer)
@@ -318,7 +318,7 @@ final class Atmosphere {
             color = Atmosphere.endColor
         }
 
-        self.scene.backgroundColor = color
+        self.scene?.backgroundColor = color
     }
 
     static func interpolateColor(from color1: SKColor, to color2: SKColor, fraction: CGFloat) -> SKColor {
