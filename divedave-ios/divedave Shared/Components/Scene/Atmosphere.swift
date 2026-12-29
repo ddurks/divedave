@@ -18,8 +18,7 @@ struct AtmosphereLayer {
     let kind: Kind
     let motion: Motion
     let countRange: ClosedRange<Int>
-    let yRange: ClosedRange<CGFloat>
-    let segmentSize: CGFloat
+    let altitudes: ClosedRange<CGFloat>
     let xPadding: CGFloat
     let zPosition: CGFloat
     let scaleRange: ClosedRange<CGFloat>
@@ -34,16 +33,21 @@ private final class AtmosphereEntity {
     let node: SKNode
     let layerIndex: Int
     let halfWidth: CGFloat
-    var anchorY: CGFloat
+    var altitude: CGFloat
 
-    init(node: SKNode, layerIndex: Int, halfWidth: CGFloat, anchorY: CGFloat) {
+    init(node: SKNode, layerIndex: Int, halfWidth: CGFloat, altitude: CGFloat) {
         self.node = node
         self.layerIndex = layerIndex
         self.halfWidth = halfWidth
-        self.anchorY = anchorY
+        self.altitude = altitude
     }
 }
 
+// Mirrors divedave-web Atmosphere. Every item keeps one altitude and moves past
+// the camera at its layer's parallax rate: it sits mid-screen when the camera is
+// level with it, and can only enter or leave by crossing a screen edge. Don't
+// wrap items inside a world-Y band instead: the parallax carries them across the
+// band's edges, which are often on screen, and they blink out in plain view.
 @MainActor
 final class Atmosphere {
     private static let startColor = SKColor(red: 0.74, green: 0.84, blue: 1.0, alpha: 1.0)
@@ -51,10 +55,11 @@ final class Atmosphere {
     // both builds fade through the same blues into deep indigo.
     private static let middleColor = SKColor(red: 125.0/255.0, green: 168.0/255.0, blue: 232.0/255.0, alpha: 1.0)
     private static let endColor = SKColor(red: 32.0/255.0, green: 31.0/255.0, blue: 75.0/255.0, alpha: 1.0)
-    private static let fadeMargin: CGFloat = 500
+    private static let onScreenSegment: CGFloat = 1000
+    // Clears half of the largest cloud (256 × 1.5 / 2) plus the camera shake.
+    private static let offscreenMargin: CGFloat = 210
 
     private let scene: SKScene
-    private let sceneHeight: CGFloat
     private let startY: CGFloat
     private let middleY: CGFloat
     private let endY: CGFloat
@@ -62,16 +67,13 @@ final class Atmosphere {
     private var layers: [AtmosphereLayer] = []
     private var entitiesByLayer: [[AtmosphereEntity]] = []
 
-    private var referenceCameraY: CGFloat?
-
-    init(scene: SKScene, sceneHeight: CGFloat, startY: CGFloat, middleY: CGFloat, endY: CGFloat) {
+    init(scene: SKScene, cameraRange: ClosedRange<CGFloat>, startY: CGFloat, middleY: CGFloat, endY: CGFloat) {
         self.scene = scene
-        self.sceneHeight = sceneHeight
         self.middleY = middleY
         self.endY = endY
         self.startY = startY
 
-        self.layers = Atmosphere.defaultLayers(sceneHeight: sceneHeight, middleY: middleY, endY: endY)
+        self.layers = Atmosphere.defaultLayers(cameraRange: cameraRange, middleY: middleY, endY: endY)
         self.entitiesByLayer = Array(repeating: [], count: layers.count)
 
         for (idx, layer) in layers.enumerated() {
@@ -79,22 +81,18 @@ final class Atmosphere {
         }
     }
 
-    private static func defaultLayers(sceneHeight: CGFloat, middleY: CGFloat, endY: CGFloat) -> [AtmosphereLayer] {
-        let segment: CGFloat = 1000
-        let cloudBandStart: CGFloat = 500
-        let cloudBandEnd: CGFloat = sceneHeight + segment
-        let birdBandStart: CGFloat = 0
-        let birdBandEnd: CGFloat = sceneHeight - 500
-
-        // Skip any layer whose computed yRange is empty — for short scenes some
-        // (lower, upper) pairs invert, which would crash ClosedRange.
+    private static func defaultLayers(cameraRange: ClosedRange<CGFloat>, middleY: CGFloat, endY: CGFloat) -> [AtmosphereLayer] {
+        // A layer's altitudes, cut down to those the camera can ever bring on screen.
         var layers: [AtmosphereLayer] = []
-        func add(_ lower: CGFloat, _ upper: CGFloat, _ build: (ClosedRange<CGFloat>) -> AtmosphereLayer) {
-            guard lower < upper else { return }
-            layers.append(build(lower...upper))
+        func add(_ lower: CGFloat, _ upper: CGFloat, parallax: CGFloat, _ build: (ClosedRange<CGFloat>) -> AtmosphereLayer) {
+            let reach = (GameState.shared.metrics.height / 2 + offscreenMargin) / parallax
+            let low = max(lower, cameraRange.lowerBound - reach)
+            let high = min(upper, cameraRange.upperBound + reach)
+            guard low < high else { return }
+            layers.append(build(low...high))
         }
 
-        add(max(endY, cloudBandStart), cloudBandEnd) { range in
+        add(endY, .infinity, parallax: Game.starParallax) { range in
             AtmosphereLayer(
                 name: "stars",
                 kind: .animatedSprite(spritesheet: "star-spritesheet",
@@ -103,9 +101,8 @@ final class Atmosphere {
                                       frameIndices: [0, 0, 0, 0, 0, 1, 2, 3],
                                       timePerFrame: 0.25),
                 motion: .stationary,
-                countRange: (Game.minClouds * 2)...(Game.maxClouds * 2),
-                yRange: range,
-                segmentSize: segment,
+                countRange: Game.minStars...Game.maxStars,
+                altitudes: range,
                 xPadding: 0,
                 zPosition: 1,
                 scaleRange: 1.0...1.0,
@@ -116,14 +113,13 @@ final class Atmosphere {
             )
         }
 
-        add(cloudBandStart, min(middleY, cloudBandEnd)) { range in
+        add(-.infinity, middleY, parallax: Game.cloudParallax) { range in
             AtmosphereLayer(
                 name: "clouds",
                 kind: .randomFrameSprite(spritesheet: "clouds", frameWidth: 256, frameHeight: 256),
                 motion: .driftRight(minSpeed: Game.cloudMinSpeed, maxSpeed: Game.cloudMaxSpeed),
                 countRange: Game.minClouds...Game.maxClouds,
-                yRange: range,
-                segmentSize: segment,
+                altitudes: range,
                 xPadding: 256,
                 zPosition: 0,
                 scaleRange: 0.75...1.5,
@@ -134,7 +130,7 @@ final class Atmosphere {
             )
         }
 
-        add(birdBandStart, min(middleY, birdBandEnd)) { range in
+        add(-.infinity, middleY, parallax: Game.birdParallax) { range in
             AtmosphereLayer(
                 name: "birds",
                 kind: .animatedSprite(spritesheet: "bird",
@@ -144,8 +140,7 @@ final class Atmosphere {
                                       timePerFrame: 0.083),
                 motion: .driftLeft(minSpeed: Game.birdMinSpeed, maxSpeed: Game.birdMaxSpeed),
                 countRange: Game.minBirds...Game.maxBirds,
-                yRange: range,
-                segmentSize: segment,
+                altitudes: range,
                 xPadding: 128,
                 zPosition: 0,
                 scaleRange: 1.0...1.0,
@@ -156,14 +151,13 @@ final class Atmosphere {
             )
         }
 
-        add(max(middleY, birdBandStart), min(endY, birdBandEnd)) { range in
+        add(middleY, endY, parallax: Game.planeParallax) { range in
             AtmosphereLayer(
                 name: "planes",
                 kind: .staticSprite(imageName: "plane"),
                 motion: .driftLeft(minSpeed: Game.birdMinSpeed, maxSpeed: Game.birdMaxSpeed),
                 countRange: Game.minBirds...Game.maxBirds,
-                yRange: range,
-                segmentSize: segment,
+                altitudes: range,
                 xPadding: 128,
                 zPosition: 1,
                 scaleRange: 1.0...1.0,
@@ -174,14 +168,13 @@ final class Atmosphere {
             )
         }
 
-        add(max(endY, birdBandStart), cloudBandEnd) { range in
+        add(endY, .infinity, parallax: Game.ufoParallax) { range in
             AtmosphereLayer(
                 name: "ufos",
                 kind: .staticSprite(imageName: "ufo"),
                 motion: .driftLeft(minSpeed: Game.birdMinSpeed, maxSpeed: Game.birdMaxSpeed),
                 countRange: Game.minBirds...Game.maxBirds,
-                yRange: range,
-                segmentSize: segment,
+                altitudes: range,
                 xPadding: 128,
                 zPosition: 2,
                 scaleRange: 1.0...1.0,
@@ -196,28 +189,19 @@ final class Atmosphere {
     }
 
     private func spawn(layer: AtmosphereLayer, layerIndex: Int) {
-        let yRange = layer.yRange
-        guard yRange.lowerBound < yRange.upperBound, layer.segmentSize > 0 else { return }
-
-        let first = yRange.lowerBound + layer.segmentSize
-        let last = yRange.upperBound + layer.segmentSize
-        guard first <= last else { return }
-
-        for segment in stride(from: first, to: last, by: layer.segmentSize) {
-            let count = Int.random(in: layer.countRange)
-            let yMin = max(yRange.lowerBound, segment - layer.segmentSize)
-            let yMax = min(yRange.upperBound, segment)
-            guard yMin < yMax else { continue }
-
+        let segment = Atmosphere.onScreenSegment / layer.parallaxFactor
+        for low in stride(from: layer.altitudes.lowerBound, to: layer.altitudes.upperBound, by: segment) {
+            let high = min(low + segment, layer.altitudes.upperBound)
+            let fullCount = CGFloat(Int.random(in: layer.countRange))
+            let count = Int((fullCount * (high - low) / segment).rounded())
             for _ in 0..<count {
                 if entitiesByLayer[layerIndex].count >= layer.maxCount { return }
-                let yPos = CGFloat.random(in: yMin...yMax)
-                spawnEntity(in: layer, layerIndex: layerIndex, atY: yPos)
+                spawnEntity(in: layer, layerIndex: layerIndex, altitude: CGFloat.random(in: low...high))
             }
         }
     }
 
-    private func spawnEntity(in layer: AtmosphereLayer, layerIndex: Int, atY yPos: CGFloat) {
+    private func spawnEntity(in layer: AtmosphereLayer, layerIndex: Int, altitude: CGFloat) {
         let xLow = -layer.xPadding
         let xHigh = GameState.shared.metrics.width + layer.xPadding
         let xPos = CGFloat.random(in: xLow...xHigh)
@@ -253,7 +237,7 @@ final class Atmosphere {
             node = s
         }
 
-        node.position = CGPoint(x: xPos, y: yPos)
+        node.position = CGPoint(x: xPos, y: altitude)
         node.zPosition = layer.zPosition
         if layer.randomRotation {
             node.zRotation = CGFloat.random(in: 0...(2 * .pi))
@@ -261,7 +245,7 @@ final class Atmosphere {
 
         scene.addChild(node)
         entitiesByLayer[layerIndex].append(
-            AtmosphereEntity(node: node, layerIndex: layerIndex, halfWidth: node.size.width / 2, anchorY: yPos)
+            AtmosphereEntity(node: node, layerIndex: layerIndex, halfWidth: node.size.width / 2, altitude: altitude)
         )
     }
 
@@ -289,43 +273,16 @@ final class Atmosphere {
     }
 
     func update() {
-        let cameraY = scene.camera?.position.y ?? referenceCameraY ?? 0
-        if referenceCameraY == nil {
-            referenceCameraY = cameraY
-        }
-        let cameraDelta = cameraY - referenceCameraY!
-
+        guard let cameraY = scene.camera?.position.y else { return }
         for (layerIndex, layer) in layers.enumerated() {
-            let trackingFactor = 1.0 - layer.parallaxFactor
-            let offset = cameraDelta * trackingFactor
-            let bandHeight = layer.yRange.upperBound - layer.yRange.lowerBound
-            // Fade sprites out near a band edge so the wrap teleport that keeps
-            // them inside the band lands while they're invisible — otherwise
-            // they pop "behind an invisible wall" at the edge. Scale the margin
-            // to the band (× 0.1, capped at fadeMargin) so short scenes — where
-            // the band clamps to the whole small scene — get a thin sliver at
-            // the true edges instead of washing sprites out across the screen.
-            let fade = min(Atmosphere.fadeMargin, bandHeight * 0.1)
-
             for entity in entitiesByLayer[layerIndex] {
-                entity.node.position.y = Atmosphere.wrap(entity.anchorY + offset, in: layer.yRange)
-                recycle(entity: entity, layer: layer, offset: offset)
-                let y = entity.node.position.y
-                let edgeDist = min(y - layer.yRange.lowerBound, layer.yRange.upperBound - y)
-                entity.node.alpha = min(1.0, edgeDist / fade)
+                recycle(entity: entity, layer: layer)
+                entity.node.position.y = cameraY + (entity.altitude - cameraY) * layer.parallaxFactor
             }
         }
     }
 
-    private static func wrap(_ y: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
-        let height = range.upperBound - range.lowerBound
-        guard height > 0 else { return range.lowerBound }
-        let raw = y - range.lowerBound
-        let r = raw.truncatingRemainder(dividingBy: height)
-        return range.lowerBound + (r < 0 ? r + height : r)
-    }
-
-    private func recycle(entity: AtmosphereEntity, layer: AtmosphereLayer, offset: CGFloat) {
+    private func recycle(entity: AtmosphereEntity, layer: AtmosphereLayer) {
         let node = entity.node
 
         switch layer.motion {
@@ -333,20 +290,16 @@ final class Atmosphere {
             return
         case let .driftRight(minSpeed, maxSpeed):
             guard node.position.x >= GameState.shared.metrics.width + entity.halfWidth else { return }
-            let newAnchor = CGFloat.random(in: layer.yRange)
-            entity.anchorY = newAnchor
-            let visibleY = Atmosphere.wrap(newAnchor + offset, in: layer.yRange)
-            node.position = CGPoint(x: -entity.halfWidth * 4, y: visibleY)
+            entity.altitude = CGFloat.random(in: layer.altitudes)
+            node.position.x = -entity.halfWidth * 4
             node.physicsBody?.velocity = CGVector(dx: CGFloat.random(in: minSpeed...maxSpeed), dy: 0)
             if let sprite = node as? AnimatedSprite {
                 sprite.texture = sprite.frames.randomElement()
             }
         case let .driftLeft(minSpeed, maxSpeed):
             guard node.position.x + entity.halfWidth < 0 else { return }
-            let newAnchor = CGFloat.random(in: layer.yRange)
-            entity.anchorY = newAnchor
-            let visibleY = Atmosphere.wrap(newAnchor + offset, in: layer.yRange)
-            node.position = CGPoint(x: GameState.shared.metrics.width + entity.halfWidth * 4, y: visibleY)
+            entity.altitude = CGFloat.random(in: layer.altitudes)
+            node.position.x = GameState.shared.metrics.width + entity.halfWidth * 4
             node.physicsBody?.velocity = CGVector(dx: -CGFloat.random(in: minSpeed...maxSpeed), dy: 0)
         }
     }

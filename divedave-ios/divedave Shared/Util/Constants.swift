@@ -33,8 +33,10 @@ enum Game {
     static let boostGoodMs: Double = 175
     static let boostOkMs: Double = 265
 
-    static let minClouds = 5
-    static let maxClouds = 12
+    static let minStars = 10
+    static let maxStars = 24
+    static let minClouds = 4
+    static let maxClouds = 8
     static let minBirds = 0
     static let maxBirds = 3
 

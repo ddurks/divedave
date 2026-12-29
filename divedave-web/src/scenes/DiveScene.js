@@ -369,12 +369,6 @@ export class DiveScene extends Phaser.Scene {
     };
 
     this.registerAnimations();
-    this.atmosphere = new Atmosphere(
-      this,
-      this.sceneHeight,
-      this.middleY,
-      this.endY,
-    );
 
     const water = this.add
       .sprite(WIDTH / 2, this.sceneHeight - 100, "water")
@@ -407,6 +401,13 @@ export class DiveScene extends Phaser.Scene {
       this.cameraBoundsTop,
       WIDTH,
       this.sceneHeight - this.cameraBoundsTop,
+    );
+    this.atmosphere = new Atmosphere(
+      this,
+      this.cameraBoundsTop + HEIGHT / 2,
+      this.sceneHeight - HEIGHT / 2,
+      this.middleY,
+      this.endY,
     );
 
     this.physics.add.collider(this.player.sprite, GameState.springboard, () => {
@@ -899,7 +900,7 @@ export class DiveScene extends Phaser.Scene {
     return "FAILED DIVE";
   }
 
-  openNameEntry(score, streak) {
+  openNameEntry(score, streak, promptText = "TOP 10 SCORE!") {
     this.nameEntryOpen = true;
     this.input.keyboard.disableGlobalCapture();
     const promptY = HEIGHT / 2 + 228;
@@ -910,7 +911,7 @@ export class DiveScene extends Phaser.Scene {
         WIDTH / 2,
         promptY,
         "drawvid-handwriting-green",
-        "TOP 10 SCORE!",
+        promptText,
         55,
       )
       .setOrigin(0.5)
@@ -973,8 +974,13 @@ export class DiveScene extends Phaser.Scene {
             GameState.showLeaderboardOnLoad = true;
             fadeOutScene("MainMenu", this);
           });
-        } else if (!playerLeft()) {
+        } else if (playerLeft()) {
+          return;
+        } else if (result && result.error === "blocked_name") {
+          this.openNameEntry(score, streak, "TRY ANOTHER NAME");
+        } else {
           this.nameEntryOpen = false;
+          this.showScoreNotSaved();
           this.info.revealTryAgain(this);
         }
       });
@@ -992,6 +998,20 @@ export class DiveScene extends Phaser.Scene {
     });
     inputEl.focus();
     inputEl.select();
+  }
+
+  showScoreNotSaved() {
+    this.add
+      .bitmapText(
+        WIDTH / 2,
+        HEIGHT / 2 + 304,
+        "drawvid-handwriting-red",
+        "score not saved",
+        65,
+      )
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(24);
   }
 
   destroyNameEntry() {

@@ -101,11 +101,12 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         calculateGameLogic()
         // Band boundaries at 30 m and 60 m above water (×200 units/m), matching
         // web's plane/star altitudes: clouds/birds below, planes 30–60 m, stars/ufos above.
-        atmosphere = Atmosphere(scene: self, sceneHeight: GameState.shared.sceneHeight, startY: landscapeHeight, middleY: waterLevel + 6000, endY: waterLevel + 12000)
+        atmosphere = Atmosphere(scene: self, cameraRange: cameraController.yRange, startY: landscapeHeight, middleY: waterLevel + 6000, endY: waterLevel + 12000)
 
         // Seat the camera on Dave before the first frame; otherwise it renders
         // once at the scene origin and snaps upward on the first update().
         cameraController.follow(targetY: dave.position.y)
+        atmosphere.update()
     }
 
     func setupHUD(view: SKView, camera: SKCameraNode) {
@@ -960,14 +961,14 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         return box
     }
 
-    func showNameEntry(score: Int, streak: Int) {
+    func showNameEntry(score: Int, streak: Int, promptText: String = "TOP 10 SCORE!") {
         guard let view = self.view, !nameEntryShowing, !isLeavingForMenu else { return }
         nameEntryShowing = true
         nameEntryScore = score
         nameEntryStreak = streak
 
         let prompt = SKLabelNode(fontNamed: "DrawvidHand-Regular")
-        prompt.text = "TOP 10 SCORE!"
+        prompt.text = promptText
         prompt.fontSize = 60
         prompt.fontColor = Game.customGreen
         prompt.position = CGPoint(x: size.width / 2, y: size.height / 2 - 232)
@@ -1060,16 +1061,30 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         let streak = nameEntryStreak
         dismissNameEntry()
         isSubmittingScore = true
-        LeaderboardClient.submit(name: name, score: score, streak: streak) { [weak self] accepted in
+        LeaderboardClient.submit(name: name, score: score, streak: streak) { [weak self] outcome in
             guard let self = self, !self.isLeavingForMenu else { return }
             self.isSubmittingScore = false
-            guard accepted else {
+            switch outcome {
+            case .accepted:
+                GameState.shared.showLeaderboardOnLoad = true
+                self.prepareAndPresentMainMenuScene()
+            case .blockedName:
+                self.showNameEntry(score: score, streak: streak, promptText: "TRY ANOTHER NAME")
+            case .notSaved:
+                self.showScoreNotSaved()
                 self.info.revealTryAgain()
-                return
             }
-            GameState.shared.showLeaderboardOnLoad = true
-            self.prepareAndPresentMainMenuScene()
         }
+    }
+
+    private func showScoreNotSaved() {
+        let notice = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        notice.text = "score not saved"
+        notice.fontSize = 65
+        notice.fontColor = Game.customRed
+        notice.position = CGPoint(x: size.width / 2, y: size.height / 2 - 320)
+        notice.zPosition = 25
+        addChild(notice)
     }
 
     func dismissNameEntry() {

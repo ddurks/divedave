@@ -16,15 +16,15 @@ final class CameraController {
         scene.addChild(node)
     }
 
-    func follow(targetY: CGFloat) {
-        let viewHeight = GameState.shared.metrics.height
-        let centerX = GameState.shared.metrics.width / 2
-        let sceneHeight = GameState.shared.sceneHeight
+    var yRange: ClosedRange<CGFloat> {
+        let halfView = GameState.shared.metrics.height / 2
+        let sceneMaxY = GameState.shared.sceneHeight - halfView
+        return halfView...max(halfView, sceneMaxY, maxFollowY ?? sceneMaxY)
+    }
 
-        let minY = viewHeight / 2
-        let sceneMaxY = sceneHeight - viewHeight / 2
-        let maxY = max(sceneMaxY, maxFollowY ?? sceneMaxY)
-        let clamped = max(minY, min(targetY, maxY))
+    func follow(targetY: CGFloat) {
+        let centerX = GameState.shared.metrics.width / 2
+        let clamped = max(yRange.lowerBound, min(targetY, yRange.upperBound))
 
         let (offsetX, offsetY) = consumeShakeOffset()
         node.position = CGPoint(x: centerX + offsetX, y: clamped + offsetY)

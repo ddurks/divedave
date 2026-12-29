@@ -13,6 +13,13 @@ struct LeaderboardTop: Decodable {
 
 private struct SubmitResult: Decodable {
     let ok: Bool
+    let error: String?
+}
+
+enum SubmitOutcome {
+    case accepted
+    case blockedName
+    case notSaved
 }
 
 @MainActor
@@ -38,9 +45,9 @@ enum LeaderboardClient {
         return String(filtered.trimmingCharacters(in: .whitespaces).prefix(Game.leaderboardNameMax))
     }
 
-    static func submit(name: String, score: Int, streak: Int, onFinished: @escaping (_ accepted: Bool) -> Void) {
+    static func submit(name: String, score: Int, streak: Int, onFinished: @escaping (SubmitOutcome) -> Void) {
         guard !Game.leaderboardURL.isEmpty, let url = URL(string: Game.leaderboardURL + "/score") else {
-            onFinished(false)
+            onFinished(.notSaved)
             return
         }
         Task {
@@ -61,12 +68,16 @@ enum LeaderboardClient {
             ] as [String: Any])
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
-                  let result = try? JSONDecoder().decode(SubmitResult.self, from: data), result.ok else {
-                onFinished(false)
+                  let result = try? JSONDecoder().decode(SubmitResult.self, from: data) else {
+                onFinished(.notSaved)
+                return
+            }
+            guard result.ok else {
+                onFinished(result.error == "blocked_name" ? .blockedName : .notSaved)
                 return
             }
             GameState.shared.leaderboardTop = await fetchTop()
-            onFinished(true)
+            onFinished(.accepted)
         }
     }
 

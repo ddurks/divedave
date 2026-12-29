@@ -20,8 +20,10 @@ export const BOOST_PERFECT_MS = 90;
 export const BOOST_GOOD_MS = 175;
 export const BOOST_OK_MS = 265;
 
-export const MIN_CLOUDS = 5;
-export const MAX_CLOUDS = 12;
+export const MIN_STARS = 10;
+export const MAX_STARS = 24;
+export const MIN_CLOUDS = 4;
+export const MAX_CLOUDS = 8;
 export const MIN_BIRDS = 0;
 export const MAX_BIRDS = 3;
 
