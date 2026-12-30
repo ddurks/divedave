@@ -77,7 +77,7 @@ aws iam put-role-policy --role-name "$NAME" --policy-name dynamo --policy-docume
   "Version": "2012-10-17",
   "Statement": [{
     "Effect": "Allow",
-    "Action": ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
+    "Action": ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
     "Resource": "arn:aws:dynamodb:'"$REGION"':'"$ACCOUNT_ID"':table/'"$NAME"'"
   }]
 }'

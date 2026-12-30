@@ -65,8 +65,10 @@ bad_timestamp | bad_signature | rate_limited | below_top_10 | not_found`.
 `POST /report` body: `{ "platform": "web", "name": "DAVE", "score": 812 }`.
 The name must be on the board (`not_on_board` otherwise). The first report of an
 entry is saved under `pk = "report"` and emailed through the SNS topic
-`divedave-leaderboard-reports`, with the command that removes it. Limited to 10
-reports per IP per hour. Set the address once with `REPORT_EMAIL=... ./deploy.sh`.
+`divedave-leaderboard-reports`, with the command that removes it. Limited to 5
+reports per IP (per /64 for IPv6) per UTC day, and to 20 report emails per day
+across everyone, which holds even if the IP is faked. Set the address once with
+`REPORT_EMAIL=... ./deploy.sh`.
 
 ## Anti-cheat guards (proportionate, not bulletproof)
 

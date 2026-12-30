@@ -8,6 +8,7 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { isBlockedName } from "./blocklist.mjs";
 
@@ -21,6 +22,9 @@ const MAX_STREAK = 500;
 const MAX_SCORE_PER_DIVE = 30;
 const TS_SKEW_SECONDS = 300;
 const RATE_LIMIT_PER_HOUR = 10;
+const REPORTS_PER_NETWORK_PER_DAY = 5;
+const REPORT_EMAILS_PER_DAY = 20;
+const DAY_SECONDS = 86400;
 const PLATFORMS = ["web", "ios"];
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -121,7 +125,8 @@ async function reportName(event) {
     return json(400, { ok: false, error: "bad_platform" });
   }
   const now = Math.floor(Date.now() / 1000);
-  if (!(await underRateLimit(`report#${viewerIp(event)}`, now))) {
+  const reporter = `report#${networkOf(viewerIp(event))}`;
+  if (!(await underDailyLimit(reporter, REPORTS_PER_NETWORK_PER_DAY, now))) {
     return json(429, { ok: false, error: "rate_limited" });
   }
   const rows = await topRows(platform);
@@ -133,6 +138,9 @@ async function reportName(event) {
   const key = { pk: "report", sk: `${platform}#${row.sk}` };
   const existing = await ddb.send(new GetCommand({ TableName: TABLE, Key: key }));
   if (!existing.Item) {
+    if (!(await underDailyLimit("report-emails", REPORT_EMAILS_PER_DAY, now))) {
+      return json(429, { ok: false, error: "rate_limited" });
+    }
     // Email before saving: a failed email then gets retried by the next report.
     await sns.send(
       new PublishCommand({
@@ -232,6 +240,31 @@ async function submitScore(event) {
 // x-forwarded-for can be faked. viewer-ip.js overwrites x-viewer-ip at the edge.
 function viewerIp(event) {
   return event.headers["x-viewer-ip"] ?? event.requestContext.http.sourceIp;
+}
+
+// One IPv6 customer controls a whole /64, so limiting single addresses is no limit.
+function networkOf(ip) {
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.split("::");
+  const headGroups = head.split(":").filter(Boolean);
+  const tailGroups = tail.split(":").filter(Boolean);
+  const zeros = Array(8 - headGroups.length - tailGroups.length).fill("0");
+  return [...headGroups, ...zeros, ...tailGroups].slice(0, 4).join(":");
+}
+
+async function underDailyLimit(key, limit, now) {
+  const day = Math.floor(now / DAY_SECONDS);
+  const { Attributes } = await ddb.send(
+    new UpdateCommand({
+      TableName: TABLE,
+      Key: { pk: `rl#${key}#${day}`, sk: "rl" },
+      UpdateExpression: "SET expires = :expires ADD #count :one",
+      ExpressionAttributeNames: { "#count": "count" },
+      ExpressionAttributeValues: { ":expires": (day + 1) * DAY_SECONDS, ":one": 1 },
+      ReturnValues: "UPDATED_NEW",
+    }),
+  );
+  return Attributes.count <= limit;
 }
 
 async function underRateLimit(ip, now) {
