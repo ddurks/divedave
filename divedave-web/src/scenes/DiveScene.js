@@ -968,6 +968,7 @@ export class DiveScene extends Phaser.Scene {
       if (!name) return;
       StatsStore.savePlayerName(name);
       this.destroyNameEntry();
+      const submittingNotice = this.showSubmitNotice("submitting...", "green");
       const submittingInfo = this.info;
       const playerLeft = () =>
         this.info !== submittingInfo || !this.sys.isActive();
@@ -982,10 +983,12 @@ export class DiveScene extends Phaser.Scene {
         } else if (playerLeft()) {
           return;
         } else if (result && result.error === "blocked_name") {
+          submittingNotice.destroy();
           this.openNameEntry(score, streak, "TRY ANOTHER NAME");
         } else {
           this.nameEntryOpen = false;
-          this.showScoreNotSaved();
+          submittingNotice.destroy();
+          this.showSubmitNotice("score not saved", "red");
           this.info.revealTryAgain(this);
         }
       });
@@ -1005,13 +1008,13 @@ export class DiveScene extends Phaser.Scene {
     inputEl.select();
   }
 
-  showScoreNotSaved() {
-    this.add
+  showSubmitNotice(text, color) {
+    return this.add
       .bitmapText(
         WIDTH / 2,
         HEIGHT / 2 + 304,
-        "drawvid-handwriting-red",
-        "score not saved",
+        "drawvid-handwriting-" + color,
+        text,
         65,
       )
       .setOrigin(0.5)

@@ -151,8 +151,9 @@ open "$URL/"
   qualification check at the end of the run uses fresh data.
 - On a failed challenge dive, if the run's score beats the cached top-10
   floor for the platform, prompt for a name (prefilled from the last one
-  used; skippable). A blocked name re-opens the prompt with "TRY ANOTHER
-  NAME"; any other failed submit shows "score not saved".
+  used; skippable). "submitting..." shows until the server answers. A blocked
+  name re-opens the prompt with "TRY ANOTHER NAME"; any other failed
+  submit shows "score not saved".
 - Tapping a name on the leaderboard asks "report name?"; tapping it again sends
   the report.
 - Arcade runs never submit — the leaderboard is challenge scores only.

@@ -1065,6 +1065,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         let streak = nameEntryStreak
         dismissNameEntry()
         isSubmittingScore = true
+        let submittingNotice = showSubmitNotice("submitting...", color: Game.customGreen)
         LeaderboardClient.submit(name: name, score: score, streak: streak) { [weak self] outcome in
             guard let self = self, !self.isLeavingForMenu else { return }
             self.isSubmittingScore = false
@@ -1073,22 +1074,26 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
                 GameState.shared.showLeaderboardOnLoad = true
                 self.prepareAndPresentMainMenuScene()
             case .blockedName:
+                submittingNotice.removeFromParent()
                 self.showNameEntry(score: score, streak: streak, promptText: "TRY ANOTHER NAME")
             case .notSaved:
-                self.showScoreNotSaved()
+                submittingNotice.removeFromParent()
+                self.showSubmitNotice("score not saved", color: Game.customRed)
                 self.info.revealTryAgain()
             }
         }
     }
 
-    private func showScoreNotSaved() {
+    @discardableResult
+    private func showSubmitNotice(_ text: String, color: SKColor) -> SKLabelNode {
         let notice = SKLabelNode(fontNamed: "DrawvidHand-Regular")
-        notice.text = "score not saved"
+        notice.text = text
         notice.fontSize = 65
-        notice.fontColor = Game.customRed
+        notice.fontColor = color
         notice.position = CGPoint(x: size.width / 2, y: size.height / 2 - 320)
         notice.zPosition = 25
         addChild(notice)
+        return notice
     }
 
     func dismissNameEntry() {
