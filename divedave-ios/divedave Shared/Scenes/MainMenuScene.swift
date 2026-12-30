@@ -3,6 +3,28 @@ import os
 
 private let logger = Logger(subsystem: "com.drawvid.divedave", category: "menu")
 
+@MainActor
+private final class LeaderboardRow {
+    let entry: LeaderboardEntry
+    let rank: Int
+    let name: SKLabelNode
+    let maxNameWidth: CGFloat
+
+    init(entry: LeaderboardEntry, rank: Int, name: SKLabelNode, maxNameWidth: CGFloat) {
+        self.entry = entry
+        self.rank = rank
+        self.name = name
+        self.maxNameWidth = maxNameWidth
+    }
+
+    func setText(_ text: String, color: SKColor) {
+        name.text = "\(rank). \(text)"
+        name.fontColor = color
+        name.setScale(1)
+        name.setScale(min(1, maxNameWidth / name.frame.width))
+    }
+}
+
 final class MainMenuScene: SKScene {
     private var startArcadeButton: MenuButton!
     private var startChallengeButton: MenuButton!
@@ -28,6 +50,8 @@ final class MainMenuScene: SKScene {
     private var leaderboardTouchStartY: CGFloat?
     private var leaderboardScrollStartY: CGFloat = 0
     private var leaderboardDidDrag = false
+    private var leaderboardRows: [LeaderboardRow] = []
+    private var leaderboardRowToReport: LeaderboardRow?
 
     // Shrink the menu chrome on iPad to match the in-game HUD; 1.0 on phones.
     private var hudScale: CGFloat { GameState.shared.metrics.hudScale }
@@ -200,6 +224,8 @@ final class MainMenuScene: SKScene {
         leaderboardRowsNode.removeAllChildren()
         leaderboardRowsNode.position = .zero
         leaderboardMaxScroll = 0
+        leaderboardRows = []
+        leaderboardRowToReport = nil
 
         let top = GameState.shared.leaderboardTop
         let entries = top.map { leaderboardTab == "web" ? $0.web : $0.ios }
@@ -220,9 +246,7 @@ final class MainMenuScene: SKScene {
         for (index, entry) in entries.enumerated() {
             let y = startY - CGFloat(index) * rowStep
             let name = SKLabelNode(fontNamed: "DrawvidHand-Regular")
-            name.text = "\(index + 1). \(entry.name)"
             name.fontSize = 80
-            name.fontColor = Game.customGreen
             name.horizontalAlignmentMode = .left
             name.verticalAlignmentMode = .center
             name.position = CGPoint(x: leaderboardViewport.minX + 10, y: y)
@@ -236,11 +260,37 @@ final class MainMenuScene: SKScene {
             score.position = CGPoint(x: leaderboardViewport.maxX - 10, y: y)
             leaderboardRowsNode.addChild(score)
             let nameScoreGap: CGFloat = 30
-            let maxNameWidth = score.frame.minX - nameScoreGap - name.frame.minX
-            name.setScale(min(1, maxNameWidth / name.frame.width))
+            let maxNameWidth = score.frame.minX - nameScoreGap - name.position.x
+            let row = LeaderboardRow(entry: entry, rank: index + 1, name: name, maxNameWidth: maxNameWidth)
+            row.setText(entry.name, color: Game.customGreen)
+            leaderboardRows.append(row)
         }
-        let contentBottom = startY - CGFloat(entries.count - 1) * rowStep - 45
+        let hint = SKLabelNode(fontNamed: "DrawvidHand-Regular")
+        hint.text = "tap a name to report it"
+        hint.fontSize = 56
+        hint.fontColor = .black
+        hint.alpha = 0.6
+        hint.verticalAlignmentMode = .center
+        hint.position = CGPoint(x: leaderboardViewport.midX, y: startY - CGFloat(entries.count) * rowStep)
+        leaderboardRowsNode.addChild(hint)
+        let contentBottom = hint.position.y - 45
         leaderboardMaxScroll = max(0, leaderboardViewport.minY - contentBottom)
+    }
+
+    private func tapLeaderboardRow(_ row: LeaderboardRow) {
+        guard leaderboardRowToReport === row else {
+            if let previous = leaderboardRowToReport {
+                previous.setText(previous.entry.name, color: Game.customGreen)
+            }
+            leaderboardRowToReport = row
+            row.setText("report name?", color: Game.customRed)
+            return
+        }
+        leaderboardRowToReport = nil
+        row.setText("sending...", color: Game.customRed)
+        LeaderboardClient.report(platform: leaderboardTab, entry: row.entry) { sent in
+            row.setText(sent ? "reported" : "not sent", color: Game.customRed)
+        }
     }
 
     func hideLeaderboard() {
@@ -415,6 +465,12 @@ final class MainMenuScene: SKScene {
         }
         if let panel = leaderboardPanel, !panel.frame.contains(location) {
             hideLeaderboard()
+            return
+        }
+        let rowY = touch.location(in: leaderboardRowsNode).y
+        if leaderboardViewport.contains(location),
+           let row = leaderboardRows.first(where: { abs($0.name.position.y - rowY) < 45 }) {
+            tapLeaderboardRow(row)
         }
     }
 

@@ -20,6 +20,7 @@ https://<id>.lambda-url.us-east-1.on.aws
      GET  /       → leaderboard HTML page
      GET  /top    → top 10 per platform (JSON)
      POST /score  → validated, signed submission
+     POST /report → flags a name on the board, emails the owner
         │
    DynamoDB "divedave-leaderboard" (on-demand)
 ```
@@ -60,6 +61,12 @@ https://<id>.lambda-url.us-east-1.on.aws
 Responses: `{ "ok": true, "rank": 3 }`, or `{ "ok": false, "error": "..." }`
 with errors `bad_json | bad_platform | bad_name | blocked_name | bad_streak | bad_score |
 bad_timestamp | bad_signature | rate_limited | below_top_10 | not_found`.
+
+`POST /report` body: `{ "platform": "web", "name": "DAVE", "score": 812 }`.
+The name must be on the board (`not_on_board` otherwise). The first report of an
+entry is saved under `pk = "report"` and emailed through the SNS topic
+`divedave-leaderboard-reports`, with the command that removes it. Limited to 10
+reports per IP per hour. Set the address once with `REPORT_EMAIL=... ./deploy.sh`.
 
 ## Anti-cheat guards (proportionate, not bulletproof)
 
@@ -146,4 +153,6 @@ open "$URL/"
   floor for the platform, prompt for a name (prefilled from the last one
   used; skippable). A blocked name re-opens the prompt with "TRY ANOTHER
   NAME"; any other failed submit shows "score not saved".
+- Tapping a name on the leaderboard asks "report name?"; tapping it again sends
+  the report.
 - Arcade runs never submit — the leaderboard is challenge scores only.

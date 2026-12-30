@@ -69,4 +69,13 @@ export const LeaderboardClient = {
       body: JSON.stringify({ platform: "web", name, score, streak, ts, sig }),
     });
   },
+
+  async report(platform, entry) {
+    const result = await request("/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ platform, name: entry.name, score: entry.score }),
+    });
+    return Boolean(result && result.ok);
+  },
 };

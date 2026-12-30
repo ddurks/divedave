@@ -109,6 +109,15 @@ export class MainMenuScene extends Phaser.Scene {
       this.leaderboardDragStartY = pointer.y;
       this.leaderboardScrollStartY = this.leaderboardRowContainer.y;
     });
+    panelBlock.on("pointerup", (pointer) => {
+      if (this.leaderboardDragStartY === null) return;
+      if (Math.abs(pointer.y - this.leaderboardDragStartY) > 12) return;
+      const y = pointer.y - this.leaderboardRowContainer.y;
+      const row = this.leaderboardRows.find(
+        ({ name }) => name.visible && Math.abs(name.y - y) < 45,
+      );
+      if (row) this.tapLeaderboardRow(row);
+    });
     const title = this.add
       .bitmapText(WIDTH / 2, panelY - 390, "drawvid-handwriting-green", "leaderboard", 120)
       .setOrigin(0.5)
@@ -218,6 +227,8 @@ export class MainMenuScene extends Phaser.Scene {
     this.leaderboardRowContainer.removeAll(true);
     this.leaderboardRowContainer.y = 0;
     this.leaderboardMaxScroll = 0;
+    this.leaderboardRows = [];
+    this.leaderboardRowToReport = null;
     const viewport = this.leaderboardViewport;
     const top = GameState.leaderboardTop;
     const entries = top ? top[this.leaderboardTab] || [] : null;
@@ -244,13 +255,7 @@ export class MainMenuScene extends Phaser.Scene {
     entries.forEach((entry, i) => {
       const y = viewport.top + 55 + i * rowStep;
       const name = this.add
-        .bitmapText(
-          viewport.left,
-          y,
-          "drawvid-handwriting-green",
-          i + 1 + ". " + entry.name,
-          80,
-        )
+        .bitmapText(viewport.left, y, "drawvid-handwriting-green", "", 80)
         .setOrigin(0, 0.5)
         .setScrollFactor(0);
       const score = this.add
@@ -260,12 +265,49 @@ export class MainMenuScene extends Phaser.Scene {
       const nameScoreGap = 30;
       const maxNameWidth =
         viewport.right - viewport.left - score.width - nameScoreGap;
-      name.setScale(Math.min(1, maxNameWidth / name.width));
+      const row = { entry, rank: i + 1, name, maxNameWidth };
+      this.setLeaderboardRowText(row, entry.name);
+      this.leaderboardRows.push(row);
       this.leaderboardRowContainer.add([name, score]);
     });
-    const contentBottom = viewport.top + 55 + (entries.length - 1) * rowStep + 45;
+    const hintY = viewport.top + 55 + entries.length * rowStep;
+    this.leaderboardRowContainer.add(
+      this.add
+        .bitmapText(
+          (viewport.left + viewport.right) / 2,
+          hintY,
+          "drawvid-handwriting-black",
+          "tap a name to report it",
+          56,
+        )
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setAlpha(0.6),
+    );
+    const contentBottom = hintY + 45;
     this.leaderboardMaxScroll = Math.max(0, contentBottom - viewport.bottom);
     this.cullLeaderboardRows();
+  }
+
+  setLeaderboardRowText(row, text, font = "drawvid-handwriting-green") {
+    row.name.setFont(font).setText(row.rank + ". " + text).setScale(1);
+    row.name.setScale(Math.min(1, row.maxNameWidth / row.name.width));
+  }
+
+  async tapLeaderboardRow(row) {
+    const red = "drawvid-handwriting-red";
+    const previous = this.leaderboardRowToReport;
+    if (previous !== row) {
+      if (previous) this.setLeaderboardRowText(previous, previous.entry.name);
+      this.leaderboardRowToReport = row;
+      this.setLeaderboardRowText(row, "report name?", red);
+      return;
+    }
+    this.leaderboardRowToReport = null;
+    this.setLeaderboardRowText(row, "sending...", red);
+    const sent = await LeaderboardClient.report(this.leaderboardTab, row.entry);
+    if (!row.name.active) return;
+    this.setLeaderboardRowText(row, sent ? "reported" : "not sent", red);
   }
 
   hideLeaderboard() {

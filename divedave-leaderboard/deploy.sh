@@ -8,6 +8,8 @@
 #   dynamodb, iam, lambda, and logs in the account; npm.
 #
 # Usage: ./deploy.sh   (run from anywhere; paths resolve relative to this script)
+#   REPORT_EMAIL=you@example.com ./deploy.sh   also emails name reports there
+#   (once; AWS sends a confirmation link first)
 set -euo pipefail
 
 NAME="divedave-leaderboard"
@@ -57,6 +59,20 @@ if ! aws iam get-role --role-name "$NAME" >/dev/null 2>&1; then
   echo "Waiting for IAM propagation ..."
   sleep 12
 fi
+TOPIC_ARN="$(aws sns create-topic --name "$NAME-reports" --region "$REGION" \
+  --query TopicArn --output text)"
+if [ -n "${REPORT_EMAIL:-}" ]; then
+  aws sns subscribe --topic-arn "$TOPIC_ARN" --protocol email \
+    --notification-endpoint "$REPORT_EMAIL" --region "$REGION" >/dev/null
+fi
+aws iam put-role-policy --role-name "$NAME" --policy-name reports --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sns:Publish",
+    "Resource": "'"$TOPIC_ARN"'"
+  }]
+}'
 aws iam put-role-policy --role-name "$NAME" --policy-name dynamo --policy-document '{
   "Version": "2012-10-17",
   "Statement": [{
@@ -79,7 +95,7 @@ if aws lambda get-function --function-name "$NAME" --region "$REGION" >/dev/null
     --zip-file "fileb://function.zip" --region "$REGION" >/dev/null
   aws lambda wait function-updated --function-name "$NAME" --region "$REGION"
   aws lambda update-function-configuration --function-name "$NAME" \
-    --environment "Variables={TABLE_NAME=$NAME,LEADERBOARD_SECRET=$SECRET}" \
+    --environment "Variables={TABLE_NAME=$NAME,LEADERBOARD_SECRET=$SECRET,REPORT_TOPIC_ARN=$TOPIC_ARN}" \
     --region "$REGION" >/dev/null
   aws lambda wait function-updated --function-name "$NAME" --region "$REGION"
 else
@@ -91,7 +107,7 @@ else
     --zip-file "fileb://function.zip" \
     --timeout 5 \
     --memory-size 128 \
-    --environment "Variables={TABLE_NAME=$NAME,LEADERBOARD_SECRET=$SECRET}" \
+    --environment "Variables={TABLE_NAME=$NAME,LEADERBOARD_SECRET=$SECRET,REPORT_TOPIC_ARN=$TOPIC_ARN}" \
     --region "$REGION" >/dev/null
   aws lambda wait function-active --function-name "$NAME" --region "$REGION"
 fi

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import {
   DeleteCommand,
   DynamoDBDocumentClient,
@@ -12,6 +13,7 @@ import { isBlockedName } from "./blocklist.mjs";
 
 const TABLE = process.env.TABLE_NAME;
 const SECRET = process.env.LEADERBOARD_SECRET;
+const REPORT_TOPIC = process.env.REPORT_TOPIC_ARN;
 const TOP_N = 10;
 const NAME_PATTERN = /^[A-Za-z0-9 _.-]{1,10}$/;
 const MAX_STREAK = 500;
@@ -22,6 +24,7 @@ const RATE_LIMIT_PER_HOUR = 10;
 const PLATFORMS = ["web", "ios"];
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const sns = new SNSClient({});
 const page = readFileSync(new URL("./page.html", import.meta.url), "utf8");
 const STATIC_FILES = Object.fromEntries(
   Object.entries({
@@ -63,6 +66,9 @@ export async function handler(event) {
   if (method === "POST" && path === "/score") {
     return submitScore(event);
   }
+  if (method === "POST" && path === "/report") {
+    return reportName(event);
+  }
   return json(404, { ok: false, error: "not_found" });
 }
 
@@ -80,6 +86,11 @@ async function topLists() {
 }
 
 async function topFor(platform) {
+  const rows = await topRows(platform);
+  return rows.map(({ name, score, ts }) => ({ name, score, ts }));
+}
+
+async function topRows(platform) {
   const result = await ddb.send(
     new QueryCommand({
       TableName: TABLE,
@@ -89,18 +100,63 @@ async function topFor(platform) {
       Limit: TOP_N,
     }),
   );
-  return result.Items.map(({ name, score, ts }) => ({ name, score, ts }));
+  return result.Items;
 }
 
-async function submitScore(event) {
-  let body;
+function parseBody(event) {
   try {
-    body = JSON.parse(
+    return JSON.parse(
       event.isBase64Encoded
         ? Buffer.from(event.body, "base64").toString()
         : event.body,
     );
   } catch {
+    return undefined;
+  }
+}
+
+async function reportName(event) {
+  const { platform, name, score } = parseBody(event) ?? {};
+  if (!PLATFORMS.includes(platform)) {
+    return json(400, { ok: false, error: "bad_platform" });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (!(await underRateLimit(`report#${viewerIp(event)}`, now))) {
+    return json(429, { ok: false, error: "rate_limited" });
+  }
+  const rows = await topRows(platform);
+  const row = rows.find((item) => item.name === name && item.score === score);
+  if (!row) {
+    return json(404, { ok: false, error: "not_on_board" });
+  }
+
+  const key = { pk: "report", sk: `${platform}#${row.sk}` };
+  const existing = await ddb.send(new GetCommand({ TableName: TABLE, Key: key }));
+  if (!existing.Item) {
+    // Email before saving: a failed email then gets retried by the next report.
+    await sns.send(
+      new PublishCommand({
+        TopicArn: REPORT_TOPIC,
+        Subject: "Dive Dave: leaderboard name reported",
+        Message: [
+          `Name: ${name}`,
+          `Board: ${platform}, score ${score}`,
+          "",
+          "To remove it:",
+          `aws dynamodb delete-item --region us-east-1 --table-name ${TABLE} --key '${JSON.stringify({ pk: { S: platform }, sk: { S: row.sk } })}'`,
+        ].join("\n"),
+      }),
+    );
+    await ddb.send(
+      new PutCommand({ TableName: TABLE, Item: { ...key, name, score, ts: now } }),
+    );
+  }
+  return json(200, { ok: true });
+}
+
+async function submitScore(event) {
+  const body = parseBody(event);
+  if (body === undefined) {
     return json(400, { ok: false, error: "bad_json" });
   }
   const { platform, name, score, streak, ts, sig } = body ?? {};

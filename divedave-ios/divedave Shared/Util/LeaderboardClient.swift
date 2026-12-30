@@ -81,6 +81,26 @@ enum LeaderboardClient {
         }
     }
 
+    static func report(platform: String, entry: LeaderboardEntry, onFinished: @escaping (Bool) -> Void) {
+        guard !Game.leaderboardURL.isEmpty, let url = URL(string: Game.leaderboardURL + "/report") else {
+            onFinished(false)
+            return
+        }
+        Task {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 3
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "platform": platform,
+                "name": entry.name,
+                "score": entry.score,
+            ] as [String: Any])
+            let response = try? await URLSession.shared.data(for: request).1
+            onFinished((response as? HTTPURLResponse)?.statusCode == 200)
+        }
+    }
+
     private static func fetchTop() async -> LeaderboardTop? {
         guard let url = URL(string: Game.leaderboardURL + "/top") else { return nil }
         var request = URLRequest(url: url)
