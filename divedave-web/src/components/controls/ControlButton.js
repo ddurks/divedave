@@ -19,7 +19,9 @@ export class ControlButton extends Phaser.GameObjects.Sprite {
     this.onPressed = null;
     this.onReleased = null;
 
-    this.on("pointerdown", () => {
+    this.on("pointerdown", (pointer, x, y, event) => {
+      // Otherwise the same tap reaches the scene's tap-to-restart handler.
+      event.stopPropagation();
       this.isDown = true;
       if (this.growsOnPress) this.setScale(this.baseScale * PRESS_SCALE);
       if (this.onPressed) this.onPressed();
