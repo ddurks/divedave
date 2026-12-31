@@ -109,6 +109,7 @@ final class HUD {
 
         menuButton.onPressed = { [weak self] in
             self?.menuButton.playAnimation(named: "clicked", timePerFrame: 0.125, repeatForever: false) {
+                self?.menuButton.stopAnimation()
                 self?.onMenuPressed?()
             }
         }

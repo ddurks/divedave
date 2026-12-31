@@ -364,10 +364,12 @@ export class DiveScene extends Phaser.Scene {
       .setVisible(false);
     this.hud = new HUD(this);
     this.hud.onMenuPressed = () => {
+      if (this.nameEntryOpen) return false;
       GameState.streak = 0;
       GameState.totalScore = 0;
       GameState.highScoreSession = false;
       fadeOutScene("MainMenu", this);
+      return true;
     };
 
     this.registerAnimations();
@@ -759,8 +761,10 @@ export class DiveScene extends Phaser.Scene {
           qualifies ? null : [],
         );
         if (qualifies) {
+          const prompt = this.showNamePrompt("TOP 10 SCORE!");
+          // The buttons wait so a tap or key meant for the dive can't hit them.
           this.time.delayedCall(800, () =>
-            this.openNameEntry(summary.score, summary.streak),
+            this.openNameEntry(summary.score, summary.streak, prompt),
           );
         }
       } else {
@@ -878,6 +882,7 @@ export class DiveScene extends Phaser.Scene {
       GameState.streak++;
       GameState.totalScore +=
         outcome.scores[0] + outcome.scores[1] + outcome.scores[2];
+      if (GameState.challengeMode) LeaderboardClient.refreshTop();
       if (
         GameState.challengeMode &&
         GameState.totalScore > GameState.highScore
@@ -885,7 +890,6 @@ export class DiveScene extends Phaser.Scene {
         StatsStore.saveHighScore(GameState.totalScore);
         GameState.highScore = GameState.totalScore;
         GameState.highScoreSession = true;
-        LeaderboardClient.refreshTop();
         this.highScoreText.setVisible(true);
         this.time.delayedCall(5000, () => this.highScoreText.setVisible(false));
       }
@@ -905,23 +909,25 @@ export class DiveScene extends Phaser.Scene {
     return "FAILED DIVE";
   }
 
-  openNameEntry(score, streak, promptText = "TOP 10 SCORE!") {
+  showNamePrompt(text) {
     this.nameEntryOpen = true;
-    this.input.keyboard.disableGlobalCapture();
-    const promptY = HEIGHT / 2 + 228;
-    const inputY = HEIGHT / 2 + 304;
-    const buttonY = HEIGHT / 2 + 396;
-    const prompt = this.add
+    return this.add
       .bitmapText(
         WIDTH / 2,
-        promptY,
+        HEIGHT / 2 + 228,
         "drawvid-handwriting-green",
-        promptText,
+        text,
         55,
       )
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(24);
+  }
+
+  openNameEntry(score, streak, prompt) {
+    this.input.keyboard.disableGlobalCapture();
+    const inputY = HEIGHT / 2 + 304;
+    const buttonY = HEIGHT / 2 + 396;
     const inputWidth = 640;
     const input = this.add
       .dom(WIDTH / 2, inputY)
@@ -984,7 +990,11 @@ export class DiveScene extends Phaser.Scene {
           return;
         } else if (result && result.error === "blocked_name") {
           submittingNotice.destroy();
-          this.openNameEntry(score, streak, "TRY ANOTHER NAME");
+          this.openNameEntry(
+            score,
+            streak,
+            this.showNamePrompt("TRY ANOTHER NAME"),
+          );
         } else {
           this.nameEntryOpen = false;
           submittingNotice.destroy();

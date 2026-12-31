@@ -46,10 +46,12 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     var goalRotations: Double = 0.5
     var streakSummary: (streak: Int, score: Int, newRecord: Bool)?
     var info: InfoPanel!
+    private var nameEntryPending = false
     private var nameEntryShowing = false
     private var nameEntryField: UITextField?
     private var isSubmittingScore = false
     private var isLeavingForMenu = false
+    private var isHoldingForNameEntry: Bool { nameEntryPending || nameEntryShowing || isSubmittingScore }
     private var nameEntryNodes: [SKNode] = []
     private var nameEntryScore = 0
     private var nameEntryStreak = 0
@@ -228,7 +230,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     }
 
     func resetScene() {
-        guard !isSubmittingScore else { return }
+        guard !isHoldingForNameEntry else { return }
         if (self.diveComplete && self.readyForReset) {
             if (!GameState.shared.challengeMode) {
                 // 3–100 m dive (platformHeight / 200 = metres); static so the
@@ -552,6 +554,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
                 let displayStrings: [String]
                 let panelFrame: Int
                 let panelScores: [Int]?
+                var qualifying: (score: Int, streak: Int)?
                 if let summary = streakSummary {
                     streakSummary = nil
                     panelResult = GameState.shared.challengeMode ? "GAME OVER" : "STREAK OVER"
@@ -566,11 +569,8 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
                     // the lower panel until the player submits or skips.
                     panelScores = qualifies ? nil : []
                     if qualifies {
-                        let qualifyingScore = summary.score
-                        let qualifyingStreak = summary.streak
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                            self.showNameEntry(score: qualifyingScore, streak: qualifyingStreak)
-                        }
+                        nameEntryPending = true
+                        qualifying = (summary.score, summary.streak)
                     }
                 } else {
                     panelResult = result
@@ -583,9 +583,16 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
                     panelScores = GameState.shared.stats.scores
                 }
 
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [qualifying] in
                     self.info.display(result: panelResult, strings: displayStrings, frame: panelFrame, scores: panelScores)
                     self.hud.setVisible(false)
+                    guard let qualifying else { return }
+                    let prompt = self.showNamePrompt("TOP 10 SCORE!")
+                    // The buttons wait so a tap or key meant for the dive can't hit them.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        self.nameEntryPending = false
+                        self.showNameEntry(score: qualifying.score, streak: qualifying.streak, prompt: prompt)
+                    }
                 }
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -721,13 +728,13 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
             StatsStore.longestStreak = max(StatsStore.longestStreak, GameState.shared.streak)
 
             if GameState.shared.challengeMode {
+                LeaderboardClient.refreshTop()
                 StatsStore.challengeHigh = max(StatsStore.challengeHigh, GameState.shared.totalScore)
             }
 
             if GameState.shared.challengeMode && GameState.shared.totalScore > GameState.shared.highScore {
                 GameState.shared.highScore = GameState.shared.totalScore
                 GameState.shared.highScoreSession = true
-                LeaderboardClient.refreshTop()
 
                 hud.highScoreLabel.isHidden = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
@@ -965,19 +972,22 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
         return box
     }
 
-    func showNameEntry(score: Int, streak: Int, promptText: String = "TOP 10 SCORE!") {
-        guard let view = self.view, !nameEntryShowing, !isLeavingForMenu else { return }
-        nameEntryShowing = true
-        nameEntryScore = score
-        nameEntryStreak = streak
-
+    private func showNamePrompt(_ text: String) -> SKLabelNode {
         let prompt = SKLabelNode(fontNamed: "DrawvidHand-Regular")
-        prompt.text = promptText
+        prompt.text = text
         prompt.fontSize = 60
         prompt.fontColor = Game.customGreen
         prompt.position = CGPoint(x: size.width / 2, y: size.height / 2 - 232)
         prompt.zPosition = 25
         addChild(prompt)
+        return prompt
+    }
+
+    func showNameEntry(score: Int, streak: Int, prompt: SKLabelNode) {
+        guard let view = self.view, !nameEntryShowing, !isLeavingForMenu else { return }
+        nameEntryShowing = true
+        nameEntryScore = score
+        nameEntryStreak = streak
 
         let submit = makeNameEntryButton(text: "submit", name: "nameSubmit",
                                          fillColor: SKColor(red: 0.18, green: 0.5, blue: 0.93, alpha: 1), textColor: .white)
@@ -1075,7 +1085,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
                 self.prepareAndPresentMainMenuScene()
             case .blockedName:
                 submittingNotice.removeFromParent()
-                self.showNameEntry(score: score, streak: streak, promptText: "TRY ANOTHER NAME")
+                self.showNameEntry(score: score, streak: streak, prompt: self.showNamePrompt("TRY ANOTHER NAME"))
             case .notSaved:
                 submittingNotice.removeFromParent()
                 self.showSubmitNotice("score not saved", color: Game.customRed)
@@ -1110,7 +1120,7 @@ final class DiveScene: SKScene, SKPhysicsContactDelegate {
     }
 
     func prepareAndPresentMainMenuScene() {
-        guard !isLeavingForMenu else { return }
+        guard !isLeavingForMenu, !isHoldingForNameEntry else { return }
         isLeavingForMenu = true
         dismissNameEntry()
         let m = GameState.shared.metrics

@@ -76,7 +76,9 @@ export class HUD {
       this.menuButton.play("menuClicked");
       this.menuButton.once(
         Phaser.Animations.Events.ANIMATION_COMPLETE,
-        () => this.onMenuPressed && this.onMenuPressed(),
+        () => {
+          this._menuHandled = Boolean(this.onMenuPressed && this.onMenuPressed());
+        },
       );
     };
 
